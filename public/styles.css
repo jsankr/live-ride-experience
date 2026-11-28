@@ -529,3 +529,22 @@ table.events tr.sel td { background: color-mix(in srgb, var(--status-critical) 1
 .hud-menu button { display: grid; justify-items: center; gap: 4px; min-height: 64px; padding: 8px 4px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .1); color: #fff; font: 600 13px/1.1 inherit; }
 .hud-menu button svg { width: 26px; height: 26px; }
 .hud-menu button.wide { grid-column: 1 / -1; grid-template-columns: auto auto; justify-content: center; align-items: center; min-height: 52px; gap: 10px; }
+
+/* ---- weather strip (full-screen camera): under the speed, clear of the map column ---- */
+.hud-mid { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: calc(100% - var(--hud-map, 132px) - 14px); }
+.hud-wx:not([hidden]) { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 10px 3px 4px; border-radius: 22px;
+  background: rgba(0, 0, 0, .28); border: 1px solid rgba(255, 255, 255, .18); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  font-size: 11px; font-weight: 600; line-height: 1.25; transition: background .4s, border-color .4s; }
+.hud-wx.fresh { background: rgba(0, 0, 0, .5); border: 1.5px solid rgba(255, 255, 255, .9); }
+.hud-wx.waiting { padding: 4px 10px; color: rgba(255, 255, 255, .75); }
+.hud-wx-sky { width: 40px; height: 36px; flex: none; }
+.hud-wx-text { display: grid; min-width: 0; }
+.hud-wx-text > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hud-wx-text > .hud-wx-line { white-space: normal; } /* wrap rather than cut a reading off on narrow phones */
+.hud-wx-l1 { display: flex; align-items: center; gap: 3px; }
+.hud-wx-temp { font-size: 13px; font-weight: 800; }
+.hud-wx-temp.hot { color: #FFB74D; }
+.hud-wx-trend { width: 13px; height: 13px; }
+.hud-wx-trend.up { color: #FF8A65; }
+.hud-wx-trend.down { color: #81D4FA; }
+.hud-wx-aqi { margin-left: 8px; padding: 0 5px; border-radius: 6px; font-weight: 800; text-shadow: none; opacity: .9; }
