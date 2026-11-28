@@ -147,3 +147,18 @@ test('every sky picture draws at every phase', () => {
   for (const kind of SKY) for (const t of [0, 0.15, 0.5, 0.99]) for (const windy of [false, true]) paintSky(g, 40, 36, { kind, windy, hot: kind === 'sunny' }, t);
   assert.ok(calls.n > 1000);
 });
+
+test('partly cloudy at night: the moon behind the cloud, never the sun', () => {
+  const colours = (sky) => {
+    const seen = new Set();
+    const g = new Proxy({}, { get: (o, k) => (k in o ? o[k] : () => {}), set: (o, k, v) => { if (k === 'fillStyle' || k === 'strokeStyle') seen.add(v); o[k] = v; return true; } });
+    paintSky(g, 40, 36, sky, 0.4);
+    return seen;
+  };
+  const night = colours(hudConditions({ weather_code: 1, is_day: 0, temperature_2m: 25 }, null));
+  assert.ok(night.has('#FFF59D'), 'moon');
+  assert.ok(!night.has('#FFD54F') && !night.has('#FFCA28'), 'no sun at night');
+  const day = colours(hudConditions({ weather_code: 1, is_day: 1, temperature_2m: 25 }, null));
+  assert.ok(day.has('#FFD54F') && !day.has('#FFF59D'));
+  assert.equal(hudConditions({ weather_code: 0, is_day: 0, temperature_2m: 36 }, null).hot, false, 'no heat shimmer at night');
+});
