@@ -186,6 +186,11 @@ export function paintSky(g, w, h, s, t) {
     circle(x + r * 0.95, y + r * 0.2, r * 0.75, col);
     g.beginPath(); g.roundRect ? g.roundRect(x - r * 1.55, y + r * 0.05, r * 3.2, r * 0.85, r * 0.45) : g.rect(x - r * 1.55, y + r * 0.05, r * 3.2, r * 0.85); g.fill();
   };
+  const moon = (x, y, r) => {
+    g.save(); g.beginPath(); g.arc(x, y, r, 0, TAU); g.arc(x + r * 0.5, y - r * 0.3, r * 0.85, 0, TAU, true); g.fillStyle = '#FFF59D'; g.fill('evenodd'); g.restore();
+    const tw = 0.5 + 0.5 * Math.sin(t * TAU);
+    g.globalAlpha = 0.5 + 0.5 * tw; circle(x + r * 1.2, y - r * 0.6, 1.4 + tw, '#fff'); g.globalAlpha = 1;
+  };
   const drops = (n, len, col, slant) => {
     const top = h * 0.5, span = h * 0.55;
     g.globalAlpha = 1;
@@ -211,14 +216,10 @@ export function paintSky(g, w, h, s, t) {
         g.globalAlpha = 1;
       }
       break;
-    case 'clearNight': {
-      const x = w * 0.5, y = h * 0.45, r = h * 0.24;
-      g.save(); g.beginPath(); g.arc(x, y, r, 0, TAU); g.arc(x + r * 0.5, y - r * 0.3, r * 0.85, 0, TAU, true); g.fillStyle = '#FFF59D'; g.fill('evenodd'); g.restore();
-      const tw = 0.5 + 0.5 * Math.sin(t * TAU);
-      g.globalAlpha = 0.5 + 0.5 * tw; circle(x + r * 1.2, y - r * 0.6, 1.4 + tw, '#fff'); g.globalAlpha = 1;
-      break;
-    }
-    case 'partlyCloudy': sun(w * 0.36, h * 0.36, h * 0.16, s.hot); cloud(w * 0.58 + drift(w * 0.06), h * 0.62, h * 0.2, '#F5F5F5'); break;
+    case 'clearNight': moon(w * 0.5, h * 0.45, h * 0.24); break;
+    case 'partlyCloudy': // the moon behind the cloud after sunset (Open-Meteo is_day)
+      if (s.isDay === false) moon(w * 0.36, h * 0.38, h * 0.19); else sun(w * 0.36, h * 0.36, h * 0.16, s.hot);
+      cloud(w * 0.58 + drift(w * 0.06), h * 0.62, h * 0.2, '#F5F5F5'); break;
     case 'cloudy': cloud(w * 0.38 + drift(w * 0.05, 0.3), h * 0.4, h * 0.17, '#CFD8DC'); cloud(w * 0.6 + drift(w * 0.07), h * 0.62, h * 0.21, '#F5F5F5'); break;
     case 'overcast': cloud(w * 0.36 + drift(w * 0.05, 0.3), h * 0.42, h * 0.19, '#546E7A'); cloud(w * 0.6 + drift(w * 0.06), h * 0.6, h * 0.22, '#37474F'); break;
     case 'fog':

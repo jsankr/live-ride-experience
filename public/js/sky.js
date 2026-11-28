@@ -54,7 +54,7 @@ export function hudConditions(weather, air, previousTempC = null) {
   return {
     kind, isDay, tempC: temp, windKmh: wind,
     windy: (wind ?? 0) >= 30 || (gust ?? 0) >= 45,
-    hot: (temp ?? 0) >= 35 && !wet,
+    hot: (temp ?? 0) >= 35 && !wet && isDay, // heat shimmer and an orange sun belong to the day
     trend: temp == null || previousTempC == null || Math.abs(temp - previousTempC) < 1 ? 0 : temp > previousTempC ? 1 : -1,
     aqi, aqiLabel: airCategory(aqi ?? NaN).label, visM: vis, rainChance: prob, rainLine, visLine,
     rainInMin: wet ? null : rainIn,
