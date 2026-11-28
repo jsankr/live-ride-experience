@@ -22,6 +22,7 @@ import { inTimeRange, REPORT_KINDS, fromOldDetector, selectReports, selectClips,
 import { Dashcam, fileName, retention, overlapping, stamp, DAY_PARTS, srtToVtt } from './dashcam.js';
 import { mergeHazards, hazardsGeoJson, hazardsCsv } from './hazards.js';
 import { createNavHud } from './nav-hud.js';
+import { createHudWeather } from './hud-weather.js';
 import { localMatches, tomtomSuggest, photonSuggest, mergeSuggestions, createSuggester, looksLikeAddressCode } from './place-search.js';
 import { cleanTomTomKey, looksLikeTomTomKey, tomtomFlow } from './nav.js';
 import { createAnalyzer, comfortClass, comfortLegend, haversine } from './analytics.js';
@@ -37,7 +38,7 @@ const G = 9.80665;
 
 // ---------------- settings ----------------
 const settings = (() => {
-  const def = { camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcBurn: false, w3wKey: '', rawLog: false, navHud: true, navVoice: true, tomtomKey: '' };
+  const def = { camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcBurn: false, w3wKey: '', rawLog: false, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true };
   try {
     const v = { ...def, ...JSON.parse(localStorage.getItem('ridelens.settings') || '{}') };
     if (typeof v.invertYaw === 'boolean') v.invertYaw = v.invertYaw ? 'invert' : ''; // migrate old checkbox
@@ -441,6 +442,7 @@ bind('keepSide', 'keepSide', 'change', () => { if (autoStop) { stopAuto(); start
 bind('w3wKey', 'w3wKey', 'input');
 bind('navHud', 'navHud', 'change', () => { if (immersive) { navHud.stop(); navHud.start(); } });
 bind('navVoice', 'navVoice');
+bind('hudWeather', 'hudWeather', 'change', () => { if (immersive) { hudWx.stop(); hudWx.start(); } });
 bind('tomtomKey', 'tomtomKey', 'input', () => {
   const clean = cleanTomTomKey($('tomtomKey').value);
   if (clean !== settings.tomtomKey) { settings.tomtomKey = clean; saveSettings(); }
@@ -843,6 +845,12 @@ const navHud = createNavHud({
   getTrip: () => trip,
   getOwnSpots: async () => mergeHazards((await db.all('rides')).filter(currentDetector)),
 });
+// weather strip on the full-screen camera: sky picture, °C and trend, India AQI, rain, visibility
+const hudWx = createHudWeather({
+  el: $('hudWx'),
+  enabled: () => settings.hudWeather !== false,
+  getFix: () => { const f = analyzer.snapshot().fix; return f && Date.now() - (f.t ?? 0) < 5000 ? f : navHud.fix; },
+});
 $('hzGeo').addEventListener('click', () => download('road-hazards.geojson', JSON.stringify(hazardsGeoJson(hazardSpots), null, 1), 'application/geo+json'));
 $('hzCsv').addEventListener('click', () => download('road-hazards.csv', hazardsCsv(hazardSpots), 'text/csv'));
 
@@ -981,7 +989,8 @@ function setImmersive(on) {
     window.scrollTo(0, 0);
     updateHud(); hudTimer = setInterval(updateHud, 500);
     navHud.start();
-  } else { navHud.stop(); if ($('hudMenu')) hudMenu(false); }
+    hudWx.start();
+  } else { navHud.stop(); hudWx.stop(); if ($('hudMenu')) hudMenu(false); }
   if (!on && document.fullscreenElement) { try { document.exitFullscreen?.()?.catch?.(() => {}); } catch {} }
 }
 function updateHud() {

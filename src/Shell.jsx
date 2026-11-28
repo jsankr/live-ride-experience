@@ -153,7 +153,11 @@ export function Shell() {
                 <span className="hud-pill" id="hudGps">GPS —</span>
                 <span className="hud-clock" id="hudClock">--:--:--</span>
               </div>
-              <div className="hud-speed"><b id="hudSpeed">—</b><small id="hudUnit">km/h</small></div>
+              <div className="hud-mid">
+                <div className="hud-speed"><b id="hudSpeed">—</b><small id="hudUnit">km/h</small></div>
+                {/* weather: sky picture, °C and trend, India AQI, rain and visibility (rain animates only here) */}
+                <div className="hud-wx" id="hudWx" role="img" hidden></div>
+              </div>
               <div className="hud-stats">
                 <span><b id="hudWs">0</b>captures</span>
                 <span><b id="hudPot">0</b>potholes</span>
@@ -318,6 +322,7 @@ export function Shell() {
           <label className="check"><input type="checkbox" id="camFullSet" defaultChecked /> <span>Open the camera full screen when it starts</span></label>
           <label className="check"><input type="checkbox" id="navHud" defaultChecked /> <span><b>Navigation on the full-screen camera</b>: a small heading-up map in the top-right corner, the next turn and how far, ETA, traffic ahead, and an alert before each pothole or speed breaker.</span></label>
           <label className="check"><input type="checkbox" id="navVoice" defaultChecked /> <span>Speak turn and hazard warnings (to a helmet headset)</span></label>
+          <label className="check"><input type="checkbox" id="hudWeather" defaultChecked /> <span><b>Weather on the full-screen camera</b>: sky, °C, India AQI, rain and visibility in a small strip. Refreshed every 30 min, after 3 km, or every 10 min when rain is near (Open-Meteo, no key).</span></label>
           <details className="fine" id="tomtomBox"><summary>Live traffic (optional TomTom key)</summary>
             <label>TomTom API key <input id="tomtomKey" type="password" autoComplete="off" spellCheck="false" placeholder="32 letters and digits, from my.tomtom.com" /></label>
             <div className="row"><button type="button" className="btn" id="tomtomTest">Test key</button> <span id="tomtomStatus" role="status"></span></div>
