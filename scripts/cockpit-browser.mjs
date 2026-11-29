@@ -101,6 +101,39 @@ try {
   await page.goto(base);
   await page.waitForFunction(() => !!window.rideHarness);
   assert.equal(requests, 0);
+  await page.locator('#appearanceLab').waitFor({state:'attached'});
+  await page.getByRole('navigation', {name:'RideLens'}).getByRole('button',{name:'Setup',exact:true}).click();
+  const dashboardPicker = page.locator('#dashboardAppearance');
+  const hudPicker = page.locator('#hudAppearance');
+  assert.equal(await dashboardPicker.locator('option').count(),11);
+  assert.equal(await hudPicker.locator('option').count(),17);
+  await dashboardPicker.selectOption('pearl');
+  await hudPicker.selectOption('cyan');
+  assert.equal(await page.locator('html').getAttribute('data-dashboard-theme'),'pearl');
+  assert.equal(await page.locator('html').getAttribute('data-hud-theme'),'cyan');
+  await page.reload();
+  await page.waitForFunction(() => !!window.rideHarness);
+  await page.locator('#appearanceLab').waitFor({state:'attached'});
+  assert.equal(await page.locator('html').getAttribute('data-dashboard-theme'),'pearl');
+  assert.equal(await page.locator('html').getAttribute('data-hud-theme'),'cyan');
+  await page.getByRole('navigation',{name:'RideLens'}).getByRole('button',{name:'Setup',exact:true}).click();
+  await page.getByRole('button',{name:'Restore original appearances'}).click();
+  await page.getByRole('navigation',{name:'RideLens'}).getByRole('button',{name:'Live',exact:true}).click();
+  assert.equal(await page.locator('html').getAttribute('data-dashboard-theme'),null);
+  for(const id of await dashboardPicker.locator('option').evaluateAll(es=>es.map(e=>e.value))) {
+    await page.evaluate(async id=>{
+      const {applyAppearance}=await import('/js/appearance.js');
+      applyAppearance(document.documentElement,'dashboard',id,localStorage);
+    },id);
+    for(const [width,height] of [[390,844],[768,1024],[1440,900]]) {
+      await page.setViewportSize({width,height});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Dashboard overflow: '+id+' '+width);
+      assert.ok(await page.locator('#recBtn').isVisible());
+      if(screenshots) await page.screenshot({path:join(screenshots,'dashboard-'+id+'-'+width+'.png'),animations:'disabled',fullPage:true});
+    }
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.evaluate(()=>{delete document.documentElement.dataset.dashboardTheme;localStorage.removeItem('ridelens.lab.dashboard');});
   await page.getByRole('article', { name: 'Coolant thermometer' }).getByText('Needs OBD').waitFor();
   assert.match(await page.locator('body').evaluate((element) => getComputedStyle(element).backgroundImage), /repeating-conic-gradient/);
   await page.getByRole('button', { name: 'Get weather' }).click();
@@ -219,6 +252,21 @@ try {
   });
   assert.deepEqual(hud, { full: true, buttons: true }, 'full-screen camera with every control on screen');
   if (screenshots) await evidencePage.screenshot({ path: join(screenshots, 'camera-fullscreen.png') });
+  // Render every HUD preset over the existing fake camera, not a generated mockup.
+  for (const id of await evidencePage.locator('#hudAppearance option').evaluateAll(es=>es.map(e=>e.value))) {
+    await evidencePage.evaluate(async id => {
+      const {applyAppearance}=await import('/js/appearance.js');
+      applyAppearance(document.documentElement,'hud',id,localStorage);
+    },id);
+    for(const [width,height] of [[390,844],[844,390]]) {
+      await evidencePage.setViewportSize({width,height});
+      const ok=await evidencePage.evaluate(()=>['hudExit','hudAuto','hudVoice','hudDash','hudRide'].every(id=>{const r=document.getElementById(id).getBoundingClientRect();return r.width>=40&&r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;}));
+      assert.ok(ok,'HUD control bounds: '+id+' '+width+'x'+height);
+      if(screenshots) await evidencePage.screenshot({path:join(screenshots,'hud-'+id+'-'+width+'.png'),animations:'disabled'});
+    }
+  }
+  await evidencePage.setViewportSize({width:390,height:844});
+  await evidencePage.evaluate(()=>{delete document.documentElement.dataset.hudTheme;localStorage.removeItem('ridelens.lab.hud');});
   // discreet: nothing on the full-screen camera says what is being looked for, and there is no tap-to-capture
   const hudText = await evidencePage.locator('#hud').innerText();
   assert.doesNotMatch(hudText, /wrong/i, `HUD text: ${hudText}`);
