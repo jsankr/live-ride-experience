@@ -16,6 +16,13 @@ function readCockpit() {
   return cockpitState;
 }
 
+// redraw canvases when the look changes (their colours come from CSS tokens)
+function useSkinTick() {
+  const [tick, setTick] = useState(0);
+  useEffect(() => { const f = () => setTick((n) => n + 1); window.addEventListener('ridelens:skin', f); return () => window.removeEventListener('ridelens:skin', f); }, []);
+  return tick;
+}
+
 const icons = { route: '◇', speed: '◷', rain: '◈', visibility: '◎', wind: '≋', sound: '∿', weather: '◐' };
 const number = (value, digits = 0) => Number.isFinite(value) ? value.toFixed(digits) : '—';
 const convert = (value, factor, offset = 0) => Number.isFinite(value) ? value * factor + offset : null;
@@ -30,6 +37,7 @@ function Metric({ kind, label, value, unit, detail, status }) {
 
 function Plot({ values, min = 0, max, kind = 'speed' }) {
   const ref = useRef(null);
+  const skinTick = useSkinTick();
   useEffect(() => {
     const canvas = ref.current;
     function draw() {
@@ -65,12 +73,13 @@ function Plot({ values, min = 0, max, kind = 'speed' }) {
     resize.observe(canvas);
     draw();
     return () => resize.disconnect();
-  }, [values, min, max, kind]);
+  }, [values, min, max, kind, skinTick]);
   return <canvas className="cockpit-plot" ref={ref} aria-hidden="true" />;
 }
 
 function Route({ track, onDetails }) {
   const [angled, setAngled] = useState(true);
+  const skinTick = useSkinTick();
   const canvas = useRef(null);
   useEffect(() => {
     const ctx = canvas.current.getContext('2d');
@@ -91,11 +100,13 @@ function Route({ track, onDetails }) {
     ctx.beginPath();
     points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
     ctx.lineWidth = 5; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    ctx.strokeStyle = '#c4f585'; ctx.shadowColor = '#8be566'; ctx.shadowBlur = 12; ctx.stroke();
+    const css = getComputedStyle(canvas.current);
+    const line = css.getPropertyValue('--route-line').trim() || '#c4f585', glow = css.getPropertyValue('--route-glow').trim() || '#8be566';
+    ctx.strokeStyle = line; ctx.shadowColor = glow; ctx.shadowBlur = 12; ctx.stroke();
     const [x, y] = points.at(-1);
     ctx.beginPath(); ctx.arc(x, y, 8, 0, 2 * Math.PI);
-    ctx.fillStyle = '#f2ffda'; ctx.fill();
-  }, [track]);
+    ctx.fillStyle = line; ctx.fill();
+  }, [track, skinTick]);
   return <section className="cockpit-route glass" aria-label="Ride route">
     <div className="panel-heading">
       <div><h2>Ride route</h2><p>{track.length < 2 ? 'Waiting for a recorded GPS track' : 'Recorded GPS trace · north up in flat view'}</p></div>

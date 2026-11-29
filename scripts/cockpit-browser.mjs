@@ -137,7 +137,21 @@ try {
   await page.setViewportSize({width:390,height:844});
   await page.evaluate(()=>{delete document.documentElement.dataset.dashboardTheme;localStorage.removeItem('ridelens.lab.dashboard');});
   await page.getByRole('article', { name: 'Coolant thermometer' }).getByText('Needs OBD').waitFor();
-  assert.match(await page.locator('body').evaluate((element) => getComputedStyle(element).backgroundImage), /repeating-conic-gradient/);
+  // looks are opt-in; picking one turns off the Theme Lab dashboard theme, and the other way round
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.skin), undefined);
+  await page.getByRole('navigation', { name: 'RideLens' }).getByRole('button', { name: 'Setup', exact: true }).click();
+  await page.locator('#dashboardAppearance').selectOption('pearl');
+  await page.locator('#skinGrid [data-skin="obsidian"]').click();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.skin), 'obsidian');
+  assert.equal(await page.locator('html').getAttribute('data-dashboard-theme'), null);
+  assert.equal(await page.locator('#dashboardAppearance').inputValue(), 'original');
+  await page.locator('#dashboardAppearance').selectOption('teal');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.skin), undefined);
+  await page.locator('#dashboardAppearance').selectOption('original');
+  // keep Obsidian (drawn scenery) on for the viewport checks below
+  await page.locator('#skinGrid [data-skin="obsidian"]').click();
+  assert.match(await page.locator('body').evaluate((element) => getComputedStyle(element).backgroundImage), /data:image\/svg\+xml/);
+  await page.getByRole('navigation', { name: 'RideLens' }).getByRole('button', { name: 'Live', exact: true }).click();
   await page.getByRole('button', { name: 'Get weather' }).click();
   await page.getByText('Forecast unavailable.', { exact: false }).waitFor();
   await page.getByRole('button', { name: 'Get weather' }).click();

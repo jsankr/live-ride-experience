@@ -331,7 +331,10 @@ export function Shell() {
           </details>
           <label className="check"><input type="checkbox" id="rawLog" /> <span>Keep raw sensor data with each ride (about 10 MB per hour). Lets a ride be re-analysed later when detection improves, and helps tune pothole detection for your bike.</span></label>
           <label>Units <select id="units"><option value="metric">km/h, °C, m</option><option value="imperial">mph, °F, ft</option></select></label>
-          <label>Theme <select id="theme"><option value="">System</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
+          <div className="skin-pick"><span className="label" id="skinLabel">Look</span>
+            <div className="skin-grid" id="skinGrid" role="group" aria-labelledby="skinLabel"></div>
+          </div>
+          <label>Light / dark (Classic look only) <select id="theme"><option value="">System</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
         </article>
         <article className="card">
           <h3>Report server (optional)</h3>
