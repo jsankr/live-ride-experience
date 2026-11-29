@@ -60,6 +60,11 @@ export const DEFAULTS = {
   longConfirmKmh: 4,        // hard brake / acceleration must change GPS/OBD speed by at least this
   fallAngleDeg: 55,         // phone's measured 'down' tilted this far from the learned upright...
   fallMs: 1500,             // ...for this long = bike on its side
+  fallMovingKmh: 10,        // with a speed source, a fall needs the bike to have done >= 10 km/h...
+  fallMovingWithinMs: 30000, // ...within the last 30 s; otherwise it is the phone being handled
+  rollKmh: 5,               // GPS/OBD speed at or above this counts as moving time
+  scoreMinM: 500,           // no ride score under 0.5 km...
+  scoreMinMovingMs: 60000,  // ...or under 1 min of moving time
   mountLearnWeight: 10,     // evidence needed before trusting the learned forward axis
   // Gyro sign conventions differ between browsers (e.g. iOS vs Android). By default the
   // sign is learned from GPS heading changes; set true/false only to force it.
@@ -145,6 +150,8 @@ export function createAnalyzer(options = {}) {
     // obd
     obd: {}, obdT: 0, ratioBuf: [], gears: [], gear: null, engaged: false,
     clutch: null, shifts: [], clutchMs: 0, movingMs: 0, lastOverheatT: 0,
+    // GPS/OBD moving time and the last moment the bike was clearly moving (fall gating, scoring)
+    rollMs: 0, lastSpeedT: null, lastMovingT: null, standstillTilts: 0,
     // series
     track: [], timeline: [], lastTimelineT: 0,
     maxCoolant: null, peakG: 0,
@@ -168,6 +175,9 @@ export function createAnalyzer(options = {}) {
   function pushSpeed(t, v, src) {
     if (src === 'gps' && t - s.obdSpeedT < 2000) return; // prefer OBD
     if (src === 'obd') s.obdSpeedT = t;
+    if (s.lastSpeedT != null && v * 3.6 >= cfg.rollKmh) s.rollMs += Math.min(5000, Math.max(0, t - s.lastSpeedT));
+    s.lastSpeedT = t;
+    if (v * 3.6 >= cfg.fallMovingKmh) s.lastMovingT = t;
     s.speed = v; s.speedSrc = src;
     s.speedHist.push({ t, v });
     while (s.speedHist.length > 2 && t - s.speedHist[0].t > 1500) s.speedHist.shift();
@@ -329,6 +339,10 @@ export function createAnalyzer(options = {}) {
       s.tiltSince ??= t;
       if (!s.fallFired && t - s.tiltSince >= cfg.fallMs) {
         s.fallFired = true;
+        // With a working speed source, a tilt while the bike has not moved for a while is the
+        // phone being handled or the bike parked (tester ride 29 Nov: 56 deg at 0 km/h before
+        // setting off). Count it, but raise no fall or crash alert.
+        if (s.speedSrc !== 'none' && (s.lastMovingT == null || t - s.lastMovingT > cfg.fallMovingWithinMs)) { s.standstillTilts++; return; }
         const pc = s.pendingCrash;
         if (pc) { s.pendingCrash = null; emit('crash', pc.t, { severity: 'critical', peakG: +pc.peakG.toFixed(1), fromKmh: pc.fromKmh, confirmedBy: 'fall' }); }
         emit('fall', s.tiltSince, { severity: 'critical', tiltDeg: Math.round(angle) });
@@ -683,6 +697,10 @@ export function createAnalyzer(options = {}) {
   function scores() {
     const km = Math.max(s.distance / 1000, 0.5);
     const jerkRms = s.jerkN ? Math.sqrt(s.jerkSq / s.jerkN) : 0;
+    // no score without riding to judge: a parked phone would otherwise score a perfect 100
+    if (s.distance < cfg.scoreMinM || Math.max(s.rollMs, s.movingMs) < cfg.scoreMinMovingMs) {
+      return { overall: null, smooth: null, braking: null, shifting: null, jerkRms: +jerkRms.toFixed(2), avgShiftMs: null, notScored: 'too little riding' };
+    }
     const count = (type, sev) => s.events.filter((e) => e.type === type && (!sev || e.severity === sev)).length;
     const smooth = clamp(100 - jerkRms * 12, 0, 100);
     // hard brakes per 10 km, emergency stops count double: 1 -> 85, 3 -> 61, 10 -> 19
@@ -705,7 +723,8 @@ export function createAnalyzer(options = {}) {
     const count = (type) => s.events.filter((e) => e.type === type).length;
     const roughVals = s.track.map((p) => p.rough);
     return {
-      startT: s.startT, endT: s.lastImuT ?? s.fix?.t ?? s.startT,
+      startT: s.startT, endT: Math.max(...[s.lastImuT, s.fix?.t, s.startT].filter(Number.isFinite)),
+      movingMs: Math.round(Math.max(s.rollMs, s.movingMs)), standstillTilts: s.standstillTilts,
       distanceKm: +(s.distance / 1000).toFixed(2),
       maxSpeedKmh: +(s.maxSpeed * 3.6).toFixed(1),
       avgSpeedKmh: s.speedN ? +((s.speedSum / s.speedN) * 3.6).toFixed(1) : 0,
