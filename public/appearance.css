@@ -137,3 +137,43 @@
 :root[data-hud-theme] #hud .hud-map{border-radius:var(--hud-lab-radius)}
 @media(max-height:480px){:root[data-hud-theme] #hud .hud-speed{min-height:0;min-width:0;border-radius:var(--hud-lab-radius);padding:3px 10px;display:flex;align-items:baseline}:root[data-hud-theme] #hud .hud-speed b{font-size:40px}}
 @media(prefers-reduced-motion:reduce){:root[data-dashboard-theme] #view-live .route-plane{transition:none}}
+
+/* Narrow viewport layout: shrink intrinsic grid/flex tracks rather than conceal overflow.
+   Applies to Original as well as all presets. Keep controls in the document flow. */
+#main-content, #view-live, #view-live .cockpit { min-width:0; max-width:100%; }
+#view-live .cockpit { grid-template-columns:minmax(0,1fr); }
+#view-live .cockpit > *, #view-live .cockpit-panels > *, #view-live .ride-metrics > * { min-width:0; max-width:100%; }
+#view-live .panel-heading > *, #view-live .cockpit-heading > *, #view-live .row > *, #view-live .trip-empty > * { min-width:0; }
+#view-live .cockpit-control { white-space:normal; overflow-wrap:normal; }
+#view-live .cockpit-plot { min-width:0; max-width:100%; }
+#view-live .route-controls, #view-live .trend-controls { flex-shrink:0; }
+#view-live .trip-main { grid-template-columns:repeat(3,minmax(0,1fr)); }
+#view-live .trip-target, #view-live .trip-eta { white-space:normal; overflow-wrap:anywhere; }
+#appearanceLab { width:100%; max-width:100%; min-inline-size:0; grid-template-columns:minmax(0,1fr); }
+#appearanceLab label,#appearanceLab select { min-width:0; max-width:100%; }
+@media(max-width:430px){
+ .topbar{gap:6px;padding-inline:8px}
+ .topbar .brand{font-size:0;gap:0;flex:0 0 auto}
+ .topbar .chips{min-width:0;gap:3px}
+ .topbar .chip{padding-inline:4px;gap:3px}
+ .topbar .rec{padding-inline:9px}
+ #view-live .panel-heading{flex-wrap:wrap}
+ #view-live .cockpit-trend .panel-heading,#view-live .cockpit-noise .panel-heading{gap:3px}
+ #view-live .gauge-reading{white-space:normal}
+ #view-live .ride-summary div{gap:2px}
+ #view-live .ride-summary dd{white-space:normal;overflow-wrap:anywhere}
+ #view-live .gauge-copy h2{overflow-wrap:anywhere}
+ #view-live .speed-instrument{min-width:0}
+ #view-live .cockpit-conditions .condition-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+ #view-live .condition-grid .metric-value{overflow-wrap:anywhere}
+ #view-live .yt-controls{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:350px){
+ #view-live .cockpit-panels{grid-template-columns:minmax(0,1fr);grid-template-areas:"route" "weather" "trend" "noise"}
+ #view-live .cockpit-conditions .condition-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:430px){
+ #hud .hud-bottom{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+ #hud .hud-btn{min-width:0;width:100%;padding-inline:2px;font-size:10px}
+ #hud .hud-btn span{overflow-wrap:anywhere}
+}

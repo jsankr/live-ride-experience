@@ -127,7 +127,9 @@ try {
     },id);
     for(const [width,height] of [[390,844],[768,1024],[1440,900]]) {
       await page.setViewportSize({width,height});
-      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Dashboard overflow: '+id+' '+width);
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const bounds=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,offenders:[...document.querySelectorAll('body *')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&(r.right>innerWidth+1||r.left< -1)&&getComputedStyle(e).visibility!=='hidden';}).slice(0,15).map(e=>({tag:e.tagName,id:e.id,cls:typeof e.className==='string'?e.className:'svg',right:Math.round(e.getBoundingClientRect().right),left:Math.round(e.getBoundingClientRect().left)}))}));
+      assert.ok(bounds.scrollWidth<=bounds.width,'Dashboard overflow: '+id+' '+width+' '+JSON.stringify(bounds));
       assert.ok(await page.locator('#recBtn').isVisible());
       if(screenshots) await page.screenshot({path:join(screenshots,'dashboard-'+id+'-'+width+'.png'),animations:'disabled',fullPage:true});
     }
