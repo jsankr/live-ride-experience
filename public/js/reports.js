@@ -7,10 +7,12 @@ import { db, uid } from './db.js';
 // and Bharat series (22 BH 1234 AA). Validation is advisory, never blocking.
 // State/UT codes in use (MoRTH): a real plate starts with one of these.
 export const STATE_CODES = new Set('AN AP AR AS BR CG CH DD DL DN GA GJ HP HR JH JK KA KL LA LD MH ML MN MP MZ NL OD OR PB PY RJ SK TN TR TS UK UP WB'.split(' '));
+// Series letters never include I or O (CMVR rule 50: they look like 1 and 0), so a "series"
+// with either is an OCR repair gone wrong (TN 911AH 1895 "fixed" to TN 91 IAH 1895).
 const PLATE_RES = [
-  /^([A-Z]{2})(\d{2})[A-Z]{0,3}\d{4}$/,  // district is two digits (KA 01 …)
-  /^(DL)(\d)[A-Z]{1,3}\d{4}$/,          // Delhi's older one-digit districts (DL 3C …)
-  /^\d{2}BH\d{4}[A-Z]{1,2}$/,           // Bharat series
+  /^([A-Z]{2})(\d{2})([A-HJ-NP-Z]{0,3})\d{4}$/,  // district is two digits (KA 01 …)
+  /^(DL)(\d)([A-HJ-NP-Z]{1,3})\d{4}$/,          // Delhi's older one-digit districts (DL 3C …)
+  /^\d{2}BH\d{4}[A-HJ-NP-Z]{1,2}$/,             // Bharat series
 ];
 export function normalizePlate(s) {
   const p = String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
@@ -37,8 +39,15 @@ export function plateFromText(text) {
   const tokens = String(text || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean).slice(0, 12);
   let best = null;
   const n = tokens.length;
+  // A bolt or dot next to a group is often read as one more character ("TN 911AH 1895" for
+  // TN 11 AH 1895), so each longer group may also lose its first or last character (+1 each).
+  const forms = tokens.map((t) => [[t, 0], ...(t.length >= 3 ? [[t.slice(1), 1], [t.slice(0, -1), 1]] : [])]);
   const consider = (idx) => {
-    const raw = idx.map((i) => tokens[i]).join('');
+    let combos = [['', 0]];
+    for (const i of idx) combos = combos.flatMap(([str, pen]) => forms[i].map(([f, p]) => [str + f, pen + p]));
+    for (const [raw, trimmed] of combos) considerRaw(idx, raw, trimmed);
+  };
+  const considerRaw = (idx, raw, trimmed) => {
     if (raw.length < 8 || raw.length > 11) return;
     const fixed = fixPlateChars(raw);
     const changes = [...raw].filter((ch, i) => fixed[i] !== ch).length;
@@ -48,7 +57,7 @@ export function plateFromText(text) {
       const skipped = idx[idx.length - 1] - idx[0] + 1 - idx.length;
       // single characters are usually bolts, dots or hologram bits read as letters
       const singles = idx.filter((i) => tokens[i].length === 1).length;
-      const score = skipped + singles * 2 + (cand === raw ? 0 : changes);
+      const score = skipped + singles * 2 + trimmed + (cand === raw ? 0 : changes);
       if (!best || score < best.score) best = { plate: r.plate, score };
     }
   };

@@ -31,3 +31,13 @@ test('plate text from real OCR output: pieces split by bolts and dots are recomb
   assert.equal(plateFromText('XX 11 AB 1234'), null, 'unknown state code');
   assert.equal(fixPlateChars('TN11AH1B95'), 'TN11AH1895');
 });
+
+test('plate-text model output: a bolt read as a digit is dropped, and I/O never stand in a series', async () => {
+  const { plateFromText: read, normalizePlate: norm } = await import('../public/js/reports.js');
+  // plate-rec-en on the 26 Nov R15 photo: 3 of 4 reads put the bolt between TN and 11 in as "9"
+  assert.equal(read('TN 911AH 1895'), 'TN11AH1895', 'not TN91IAH1895');
+  assert.equal(read('TN 11AH 1895'), 'TN11AH1895');
+  assert.equal(norm('TN91IAH1895').valid, false, 'series letters exclude I and O (CMVR)');
+  assert.equal(norm('KA01OB1234').valid, false);
+  assert.equal(read('TN19B09993'), 'TN19BD9993', 'the 0-for-D case from #19 still works');
+});
