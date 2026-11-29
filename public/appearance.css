@@ -177,3 +177,28 @@
  #hud .hud-btn{min-width:0;width:100%;padding-inline:2px;font-size:10px}
  #hud .hud-btn span{overflow-wrap:anywhere}
 }
+
+/* Compact portrait cockpit: prevent the headings from adding entire extra rows.
+   Keep the original 44px primary control targets and all telemetry visible. */
+@media (min-width:351px) and (max-width:430px) {
+ #view-live .cockpit { gap:5px; }
+ #view-live .cockpit-heading { padding-block:0; }
+ #view-live .cockpit-route,#view-live .cockpit-conditions,#view-live .cockpit-trend,#view-live .cockpit-noise { padding:6px; }
+ #view-live .panel-heading { flex-wrap:nowrap; align-items:center; }
+ #view-live .panel-heading > div:first-child { flex:1 1 0; min-width:0; overflow-wrap:anywhere; }
+ #view-live .panel-heading > button { flex:0 0 auto; }
+ #view-live .cockpit-control { padding-inline:5px; font-size:.69rem; }
+ #view-live .cockpit-trend .panel-heading { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; }
+ #view-live .trend-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+ #view-live .trend-controls .cockpit-control { width:100%; }
+ #view-live .cockpit-noise .panel-heading { gap:3px; }
+ #view-live .noise-level { flex-wrap:wrap; gap:1px 4px; }
+ #view-live .route-stage { min-height:48px; margin:0; }
+ #view-live .route-plane { width:min(78%,350px); height:48px; }
+ #view-live .cockpit-conditions .condition-grid { margin-top:3px; gap:4px; }
+ #view-live .condition-grid .cockpit-metric { padding:4px; }
+ #view-live .weather-attribution { margin-block:0; }
+ #view-live .cockpit-plot { margin-block:3px; }
+ #view-live .cockpit-noise .cockpit-plot { margin-block:2px; }
+ #view-live .air-readings { gap:1px 5px; margin-top:2px; }
+}

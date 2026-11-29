@@ -181,9 +181,12 @@ try {
     await page.getByRole('article', { name: 'Coolant thermometer' }).getByText('87 °C').waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `horizontal overflow at ${width} × ${height}`);
     if (height >= 812) {
+      await page.evaluate(() => { window.scrollTo(0,0); });
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
       const bottom = await page.locator('.cockpit').evaluate((element) => element.getBoundingClientRect().bottom);
       const navTop = await page.locator('#tabbar').evaluate((element) => element.getBoundingClientRect().top);
-      assert.ok(bottom <= navTop, `cockpit exceeds the viewport at ${width} × ${height} (${bottom} > ${navTop})`);
+      const panels = await page.locator('.cockpit-heading,.ride-metrics,.cockpit-route,.cockpit-conditions,.cockpit-trend,.cockpit-noise').evaluateAll(es=>es.map(e=>({class:e.className,height:Math.round(e.getBoundingClientRect().height),top:Math.round(e.getBoundingClientRect().top),bottom:Math.round(e.getBoundingClientRect().bottom)})));
+      assert.ok(bottom <= navTop, `cockpit exceeds the viewport at ${width} × ${height} (${bottom} > ${navTop}) ${JSON.stringify(panels)}`);
     }
     if (screenshots && [390, 1440].includes(width)) {
       await page.screenshot({ path: join(screenshots, `cockpit-${width === 390 ? 'phone' : 'desktop'}.png`), animations: 'disabled' });
