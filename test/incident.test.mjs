@@ -66,3 +66,27 @@ test('normal riding (simulated 10 min, potholes and hard brakes) raises no crash
   assert.ok(sim.truth.potholes > 5 && sim.truth.hardBrakes > 3);
   assert.equal(an.events.filter((e) => e.type === 'crash' || e.type === 'fall').length, 0);
 });
+
+test('phone tilted on its side while the bike stands still is not a fall (tester ride 29 Nov)', () => {
+  const an = createAnalyzer();
+  let t = 1e12;
+  for (let s = 0; s < 10; s++) { gps(an, t, 0); t = upright(an, t, 1); }
+  for (let i = 0; i < 150; i++, t += 20) { if (i % 50 === 0) gps(an, t, 0); an.pushImu(t, { x: G, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }); }
+  assert.equal(an.events.filter((e) => e.type === 'fall' || e.type === 'crash').length, 0);
+  assert.equal(an.summary().standstillTilts, 1);
+});
+
+test('a fall right after riding still raises the alert', () => {
+  const an = createAnalyzer();
+  let t = rideWith(an, 1e12, 10, 40);
+  for (let i = 0; i < 150; i++, t += 20) { if (i % 50 === 0) gps(an, t, 0); an.pushImu(t, { x: G, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }); }
+  assert.equal(an.events.filter((e) => e.type === 'fall').length, 1);
+});
+
+test('no ride score without riding: a parked phone does not score 100', () => {
+  const an = createAnalyzer();
+  let t = 1e12;
+  for (let s = 0; s < 120; s++) { gps(an, t, 0); t = upright(an, t, 1); }
+  const sum = an.summary();
+  assert.equal(sum.scores.overall, null); assert.equal(sum.movingMs, 0);
+});

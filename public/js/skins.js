@@ -30,7 +30,8 @@ export const SKINS = {
     art: { sky: ['#f4f8f4', '#e3efe3'], ridges: ['#cfe3cf', '#bcd8bd', '#a9cbab'], fog: '#ffffff', glow: '#3fae5a', stars: false, moon: false } },
 };
 export const SKIN_ORDER = ['obsidian', 'emerald', 'midnight', 'neonteal', 'aqua', 'cyber', 'neonsport', 'amber', 'adventure', 'pearl'];
-export const DEFAULT_SKIN = 'obsidian';
+// opt-in: riders keep the original look (or their Theme Lab choice) until they pick a look
+export const DEFAULT_SKIN = 'classic';
 
 // '#rrggbb' + alpha 0..1 -> '#rrggbbaa'
 export function alpha(hex, a) {

@@ -101,10 +101,57 @@ try {
   await page.goto(base);
   await page.waitForFunction(() => !!window.rideHarness);
   assert.equal(requests, 0);
+  await page.locator('#appearanceLab').waitFor({state:'attached'});
+  await page.getByRole('navigation', {name:'RideLens'}).getByRole('button',{name:'Setup',exact:true}).click();
+  const dashboardPicker = page.locator('#dashboardAppearance');
+  const hudPicker = page.locator('#hudAppearance');
+  assert.equal(await dashboardPicker.locator('option').count(),11);
+  assert.equal(await hudPicker.locator('option').count(),17);
+  await dashboardPicker.selectOption('pearl');
+  await hudPicker.selectOption('cyan');
+  assert.equal(await page.locator('html').getAttribute('data-dashboard-theme'),'pearl');
+  assert.equal(await page.locator('html').getAttribute('data-hud-theme'),'cyan');
+  await page.reload();
+  await page.waitForFunction(() => !!window.rideHarness);
+  await page.locator('#appearanceLab').waitFor({state:'attached'});
+  assert.equal(await page.locator('html').getAttribute('data-dashboard-theme'),'pearl');
+  assert.equal(await page.locator('html').getAttribute('data-hud-theme'),'cyan');
+  await page.getByRole('navigation',{name:'RideLens'}).getByRole('button',{name:'Setup',exact:true}).click();
+  await page.getByRole('button',{name:'Restore original appearances'}).click();
+  await page.getByRole('navigation',{name:'RideLens'}).getByRole('button',{name:'Live',exact:true}).click();
+  assert.equal(await page.locator('html').getAttribute('data-dashboard-theme'),null);
+  for(const id of await dashboardPicker.locator('option').evaluateAll(es=>es.map(e=>e.value))) {
+    await page.evaluate(async id=>{
+      const {applyAppearance}=await import('/js/appearance.js');
+      applyAppearance(document.documentElement,'dashboard',id,localStorage);
+    },id);
+    for(const [width,height] of [[390,844],[768,1024],[1440,900]]) {
+      await page.setViewportSize({width,height});
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const bounds=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,offenders:[...document.querySelectorAll('body *')].filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&(r.right>innerWidth+1||r.left< -1)&&getComputedStyle(e).visibility!=='hidden';}).slice(0,15).map(e=>({tag:e.tagName,id:e.id,cls:typeof e.className==='string'?e.className:'svg',right:Math.round(e.getBoundingClientRect().right),left:Math.round(e.getBoundingClientRect().left)}))}));
+      assert.ok(bounds.scrollWidth<=bounds.width,'Dashboard overflow: '+id+' '+width+' '+JSON.stringify(bounds));
+      assert.ok(await page.locator('#recBtn').isVisible());
+      if(screenshots) await page.screenshot({path:join(screenshots,'dashboard-'+id+'-'+width+'.png'),animations:'disabled',fullPage:true});
+    }
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.evaluate(()=>{delete document.documentElement.dataset.dashboardTheme;localStorage.removeItem('ridelens.lab.dashboard');});
   await page.getByRole('article', { name: 'Coolant thermometer' }).getByText('Needs OBD').waitFor();
-  // default look: Obsidian Green (from the rider's ChatGPT design H), drawn scenery behind the page
+  // looks are opt-in; picking one turns off the Theme Lab dashboard theme, and the other way round
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.skin), undefined);
+  await page.getByRole('navigation', { name: 'RideLens' }).getByRole('button', { name: 'Setup', exact: true }).click();
+  await page.locator('#dashboardAppearance').selectOption('pearl');
+  await page.locator('#skinGrid [data-skin="obsidian"]').click();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.skin), 'obsidian');
+  assert.equal(await page.locator('html').getAttribute('data-dashboard-theme'), null);
+  assert.equal(await page.locator('#dashboardAppearance').inputValue(), 'original');
+  await page.locator('#dashboardAppearance').selectOption('teal');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.skin), undefined);
+  await page.locator('#dashboardAppearance').selectOption('original');
+  // keep Obsidian (drawn scenery) on for the viewport checks below
+  await page.locator('#skinGrid [data-skin="obsidian"]').click();
   assert.match(await page.locator('body').evaluate((element) => getComputedStyle(element).backgroundImage), /data:image\/svg\+xml/);
+  await page.getByRole('navigation', { name: 'RideLens' }).getByRole('button', { name: 'Live', exact: true }).click();
   await page.getByRole('button', { name: 'Get weather' }).click();
   await page.getByText('Forecast unavailable.', { exact: false }).waitFor();
   await page.getByRole('button', { name: 'Get weather' }).click();
@@ -148,9 +195,12 @@ try {
     await page.getByRole('article', { name: 'Coolant thermometer' }).getByText('87 °C').waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `horizontal overflow at ${width} × ${height}`);
     if (height >= 812) {
+      await page.evaluate(() => { window.scrollTo(0,0); });
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
       const bottom = await page.locator('.cockpit').evaluate((element) => element.getBoundingClientRect().bottom);
       const navTop = await page.locator('#tabbar').evaluate((element) => element.getBoundingClientRect().top);
-      assert.ok(bottom <= navTop, `cockpit exceeds the viewport at ${width} × ${height} (${bottom} > ${navTop})`);
+      const panels = await page.locator('.cockpit-heading,.ride-metrics,.cockpit-route,.cockpit-conditions,.cockpit-trend,.cockpit-noise').evaluateAll(es=>es.map(e=>({class:e.className,height:Math.round(e.getBoundingClientRect().height),top:Math.round(e.getBoundingClientRect().top),bottom:Math.round(e.getBoundingClientRect().bottom)})));
+      assert.ok(bottom <= navTop, `cockpit exceeds the viewport at ${width} × ${height} (${bottom} > ${navTop}) ${JSON.stringify(panels)}`);
     }
     if (screenshots && [390, 1440].includes(width)) {
       await page.screenshot({ path: join(screenshots, `cockpit-${width === 390 ? 'phone' : 'desktop'}.png`), animations: 'disabled' });
@@ -181,6 +231,21 @@ try {
   await page.getByText('Location needed').waitFor();
   await page.locator('#recBtn').click();
   await page.locator('#view-report.active #reportBody h2').first().waitFor();
+  // end of ride: detailed report as an image (for Photos / Gallery) and as an HTML file
+  const done = page.locator('#rideDoneDialog[open]');
+  await done.locator('img.ride-done-img').waitFor();
+  const img = await done.locator('img.ride-done-img').evaluate((el) => el.decode().then(() => ({ w: el.naturalWidth, h: el.naturalHeight })));
+  assert.equal(img.w, 1080); assert.ok(img.h > 1800, `report image ${img.h} px tall`);
+  const [jpg] = await Promise.all([page.waitForEvent('download'), done.getByRole('button', { name: 'Save image (JPG)' }).click()]);
+  assert.match(jpg.suggestedFilename(), /^RideLens_ride_.*\.jpg$/);
+  assert.deepEqual([...(await readFile(await jpg.path())).subarray(0, 3)], [0xff, 0xd8, 0xff], 'a real JPEG');
+  const [html] = await Promise.all([page.waitForEvent('download'), done.getByRole('button', { name: 'Save HTML report' }).click()]);
+  const doc = await readFile(await html.path(), 'utf8');
+  assert.match(doc, /<h1>Ride report<\/h1>/); assert.doesNotMatch(doc, /undefined|NaN/);
+  if (screenshots) await page.screenshot({ path: join(screenshots, 'ride-done.png') });
+  await done.getByRole('button', { name: 'Close' }).click();
+  await page.locator('#rideDoneDialog[open]').waitFor({ state: 'detached' }).catch(() => {});
+  assert.equal(await page.locator('#rideDoneDialog').evaluate((el) => el.open), false);
   await page.getByRole('navigation', { name: 'RideLens' }).getByRole('button', { name: 'History' }).click();
   await page.locator('#historyList .item').first().waitFor();
   assert.deepEqual(errors, []);
@@ -221,6 +286,21 @@ try {
   });
   assert.deepEqual(hud, { full: true, buttons: true }, 'full-screen camera with every control on screen');
   if (screenshots) await evidencePage.screenshot({ path: join(screenshots, 'camera-fullscreen.png') });
+  // Render every HUD preset over the existing fake camera, not a generated mockup.
+  for (const id of await evidencePage.locator('#hudAppearance option').evaluateAll(es=>es.map(e=>e.value))) {
+    await evidencePage.evaluate(async id => {
+      const {applyAppearance}=await import('/js/appearance.js');
+      applyAppearance(document.documentElement,'hud',id,localStorage);
+    },id);
+    for(const [width,height] of [[390,844],[844,390]]) {
+      await evidencePage.setViewportSize({width,height});
+      const ok=await evidencePage.evaluate(()=>['hudExit','hudAuto','hudVoice','hudDash','hudRide'].every(id=>{const r=document.getElementById(id).getBoundingClientRect();return r.width>=40&&r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;}));
+      assert.ok(ok,'HUD control bounds: '+id+' '+width+'x'+height);
+      if(screenshots) await evidencePage.screenshot({path:join(screenshots,'hud-'+id+'-'+width+'.png'),animations:'disabled'});
+    }
+  }
+  await evidencePage.setViewportSize({width:390,height:844});
+  await evidencePage.evaluate(()=>{delete document.documentElement.dataset.hudTheme;localStorage.removeItem('ridelens.lab.hud');});
   // discreet: nothing on the full-screen camera says what is being looked for, and there is no tap-to-capture
   const hudText = await evidencePage.locator('#hud').innerText();
   assert.doesNotMatch(hudText, /wrong/i, `HUD text: ${hudText}`);

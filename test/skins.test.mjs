@@ -19,7 +19,7 @@ test('every look keeps text readable on its own page (WCAG AA 4.5:1)', () => {
 });
 
 test('looks are complete, named after the mockups, and draw valid scenery', () => {
-  assert.equal(SKIN_ORDER.length, 10); assert.ok(SKINS[DEFAULT_SKIN]);
+  assert.equal(SKIN_ORDER.length, 10); assert.equal(DEFAULT_SKIN, 'classic', 'looks are opt-in');
   const froms = SKIN_ORDER.map((id) => SKINS[id].from).sort().join('');
   assert.equal(froms, 'ABCDEFGHIJ', 'one look per ChatGPT dashboard design A–J');
   const keys = Object.keys(skinTokens(SKINS.obsidian)).sort().join();

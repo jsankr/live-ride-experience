@@ -4,9 +4,11 @@ import { analyzeEvidence, loadDetector, readPlateCrop } from './evidence-analysi
 import { startAutoWatch } from './wrongside-watch.js';
 import { createYouTubePlayer, parseYouTubeLink, youTubeLinkIn } from './ytplayer.js';
 import { summarizeRoad, summarizeWrongSide, roadReportHtml, wrongSideReportHtml, blobToDataUrl, stampedSnapshot } from './ride-reports.js';
+import { rideDetail, detailReportHtml, detailReportJpeg, fmtDur as fmtSpan } from './ride-detail.js';
 import { parseCommand, startVoice, voiceSupported, listenOnce, placeFromSpeech } from './voice.js';
 import { BUILD } from './build-id.js';
 import { SKINS, SKIN_ORDER, DEFAULT_SKIN, applySkin, sceneSvg, svgUrl } from './skins.js';
+import { applyAppearance } from './appearance.js';
 window.__RIDELENS_APP_BUILD = BUILD;
 // The opposite mix (fresh app code, stale cached page shell) is caught here: refresh the
 // shell past the browser cache and reload once, instead of running against the wrong page.
@@ -73,10 +75,22 @@ function renderSkinPicker() {
     <span class="skin-prev" style="${art ? `background-image:${esc(art)}` : 'background:linear-gradient(135deg,#1a1a19,#3987e5)'}"></span>
     <span>${esc(name)}<br><small>${esc(note)}</small></span></button>`).join('');
 }
+// Looks and the Theme Lab's dashboard themes both restyle the whole page: only one is active.
+let labStore; try { labStore = localStorage; } catch { /* private mode */ }
 $('skinGrid').addEventListener('click', (e) => {
   const b = e.target.closest('[data-skin]'); if (!b) return;
-  settings.skin = b.dataset.skin; saveSettings(); applyTheme(); renderSkinPicker();
+  settings.skin = b.dataset.skin; saveSettings();
+  if (settings.skin !== 'classic') {
+    applyAppearance(document.documentElement, 'dashboard', 'original', labStore);
+    const lab = document.getElementById('dashboardAppearance'); if (lab) lab.value = 'original';
+  }
+  applyTheme(); renderSkinPicker();
   toast(`Look: ${SKINS[settings.skin]?.name || 'Classic'}`);
+});
+document.addEventListener('change', (e) => {
+  if (e.target.id !== 'dashboardAppearance' || e.target.value === 'original' || settings.skin === 'classic') return;
+  if (!document.documentElement.dataset.dashboardTheme) return; // change refused (ride running)
+  settings.skin = 'classic'; saveSettings(); applyTheme(); renderSkinPicker();
 });
 renderSkinPicker();
 
@@ -272,6 +286,56 @@ async function stopRide() {
   toast(`Ride saved · reports ready${note}`, 5000);
   refreshPlaces();
   openRide(ride);
+  showRideDone(ride);
+}
+
+// ---- end of ride: detailed report, saved as an image (gallery / Photos) or an HTML file ----
+const rideFileDay = (ride) => stamp(ride.summary.startT).slice(0, 16).replace(' ', '_').replace(':', '-');
+async function rideDetailFor(ride) { return rideDetail(ride, await rideWrongSide(ride)); }
+// iPhone: the share sheet's "Save Image" puts it in Photos. Android: the share sheet offers
+// Photos / Gallery / Drive. Elsewhere (or if sharing is unavailable) it downloads.
+async function saveImage(name, blob) {
+  const file = new File([blob], name, { type: 'image/jpeg' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); return 'shared'; }
+  } catch (e) { if (e?.name === 'AbortError') return 'cancelled'; }
+  download(name, file);
+  return 'downloaded';
+}
+async function exportDetail(ride, kind, d) {
+  d ||= await rideDetailFor(ride);
+  if (kind === 'html') return shareDoc(`RideLens_ride_${rideFileDay(ride)}.html`, detailReportHtml(d));
+  const how = await saveImage(`RideLens_ride_${rideFileDay(ride)}.jpg`, await detailReportJpeg(d));
+  if (how === 'downloaded') toast('Image saved to Downloads (shows in the gallery)', 4000);
+}
+async function showRideDone(ride) {
+  let dlg = document.getElementById('rideDoneDialog');
+  if (!dlg) {
+    dlg = document.createElement('dialog'); dlg.id = 'rideDoneDialog'; dlg.className = 'sheet ride-done';
+    document.body.append(dlg);
+  }
+  const d = await rideDetailFor(ride);
+  let img = null;
+  try { img = await detailReportJpeg(d); } catch { /* canvas unavailable: the HTML export still works */ }
+  const url = img ? URL.createObjectURL(img) : '';
+  dlg.innerHTML = `<form method="dialog" class="sheet-body">
+    <div class="card-head"><h3>Ride report</h3><button class="ghost" value="close">Close</button></div>
+    <p class="muted" style="margin:0">${fmtDist(d.km)} · ${fmtSpan(d.wallMs)} · recorded ${d.coveragePct}% · ${d.counts.potholes} potholes · ${d.counts.hardBrakes} hard brakes · ${d.wrong.total} wrong-side</p>
+    ${d.notes.length ? `<p class="banner" style="margin:0">${esc(d.notes[0])}</p>` : ''}
+    ${url ? `<img src="${url}" alt="Ride report image" class="ride-done-img">` : ''}
+    <div class="row"><button type="button" data-save="jpg">Save image (JPG)</button><button type="button" class="ghost" data-save="html">Save HTML report</button></div>
+    <p class="fine" style="margin:0">iPhone: Save image → Save Image puts it in Photos (or press and hold the picture). Android: pick Photos or Gallery in the share sheet. HTML opens in any browser, with route, charts and every event.</p>
+  </form>`;
+  dlg.onclick = async (e) => {
+    const b = e.target.closest('[data-save]'); if (!b) return;
+    b.disabled = true;
+    try {
+      if (b.dataset.save === 'jpg' && img) { const how = await saveImage(`RideLens_ride_${rideFileDay(ride)}.jpg`, img); if (how === 'downloaded') toast('Image saved to Downloads (shows in the gallery)', 4000); }
+      else await exportDetail(ride, b.dataset.save, d);
+    } catch (err) { toast(err.message || 'Could not save', 4000); } finally { b.disabled = false; }
+  };
+  dlg.addEventListener('close', () => url && URL.revokeObjectURL(url), { once: true });
+  if (!dlg.open) dlg.showModal();
 }
 
 function packRide(id, an) {
@@ -399,8 +463,8 @@ function frame(now) {
   $('elapsed').textContent = fmtDur(snap.elapsedMs);
   $('rough').textContent = `${snap.roughRms.toFixed(2)}`;
   const c = $('comfort'); c.className = `status-pill ${snap.comfort.status}`; c.textContent = snap.comfort.label;
-  $('score').textContent = recording ? snap.scores.overall : '—';
-  $('scoreHint').textContent = recording ? `${snap.scores.smooth} · ${snap.scores.braking} · ${snap.scores.shifting ?? '—'}` : 'smooth · brake · shift';
+  $('score').textContent = recording ? (snap.scores.overall ?? '—') : '—';
+  $('scoreHint').textContent = recording ? `${snap.scores.smooth ?? '—'} · ${snap.scores.braking ?? '—'} · ${snap.scores.shifting ?? '—'}` : 'smooth · brake · shift';
   // map
   if (liveMap && snap.fix && recording) {
     const ll = [snap.fix.lat, snap.fix.lon];
@@ -501,7 +565,9 @@ $('testServer').addEventListener('click', async () => {
 });
 
 // ---------------- ride report ----------------
-const SCORE_STATUS = (v) => (v >= 80 ? ['good', 'Excellent'] : v >= 60 ? ['warning', 'Good'] : v >= 40 ? ['serious', 'Needs work'] : ['critical', 'Risky']);
+// older rides saved a perfect 100 even with no riding: show those as not scored
+const rideScore = (s) => (s?.scores?.overall == null || (s.distanceKm ?? 0) < 0.5 ? null : s.scores.overall);
+const SCORE_STATUS = (v) => (v == null ? ['info', 'Not scored'] : v >= 80 ? ['good', 'Excellent'] : v >= 60 ? ['warning', 'Good'] : v >= 40 ? ['serious', 'Needs work'] : ['critical', 'Risky']);
 let reportMap = null;
 
 // Measured facts only. No advice that isn't backed by this ride's own data.
@@ -536,7 +602,8 @@ async function wireRideDocs(ride) {
   $('wsDocBtn').textContent = `Wrong-side report (${reps.length})`;
   $('rideDocs').onclick = async (e) => {
     const kind = e.target.closest('[data-doc]')?.dataset.doc; if (!kind) return;
-    const day = stamp(ride.summary.startT).slice(0, 16).replace(' ', '_').replace(':', '-');
+    const day = rideFileDay(ride);
+    if (kind === 'detail-jpg' || kind === 'detail-html') { try { await exportDetail(ride, kind === 'detail-jpg' ? 'jpg' : 'html'); } catch (err) { toast(err.message || 'Could not save', 4000); } return; }
     if (kind === 'road') return shareDoc(`RideLens_road_${day}.html`, roadReportHtml(ride, sum));
     toast('Preparing snapshots…');
     const wsum = summarizeWrongSide(reps.filter((r) => r.status !== 'dismissed'));
@@ -698,26 +765,27 @@ function watchCard(ride) {
 }
 function renderReport(ride) {
   const s = ride.summary;
-  const [st, word] = SCORE_STATUS(s.scores.overall);
+  const score = rideScore(s), [st, word] = SCORE_STATUS(score);
   const C = 2 * Math.PI * 40;
   const dur = (s.endT ?? 0) - (s.startT ?? 0);
   const body = $('reportBody');
   body.innerHTML = `
     <div class="report-head">
-      <svg class="score-ring" viewBox="0 0 96 96" role="img" aria-label="Ride score ${s.scores.overall}, ${word}">
-        <circle class="bg" cx="48" cy="48" r="40"/><circle class="fg" cx="48" cy="48" r="40" stroke="var(--status-${st})" stroke-dasharray="${(C * s.scores.overall) / 100} ${C}"/>
-        <text x="48" y="48">${s.scores.overall}</text>
+      <svg class="score-ring" viewBox="0 0 96 96" role="img" aria-label="${score == null ? 'Ride not scored: too little riding' : `Ride score ${score}, ${word}`}">
+        <circle class="bg" cx="48" cy="48" r="40"/><circle class="fg" cx="48" cy="48" r="40" stroke="var(--status-${st})" stroke-dasharray="${(C * (score ?? 0)) / 100} ${C}"/>
+        <text x="48" y="48">${score ?? '—'}</text>
       </svg>
       <div style="flex:1;min-width:200px">
         <h2>${new Date(s.startT).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</h2>
-        <div class="muted"><span class="status-pill ${st}">${word}</span> · heuristic score · smoothness ${s.scores.smooth} · braking ${s.scores.braking} · shifting ${s.scores.shifting ?? '—'}</div>
+        <div class="muted"><span class="status-pill ${st}">${word}</span> · ${score == null ? 'too little riding to score (under 0.5 km or 1 min moving)' : `heuristic score · smoothness ${s.scores.smooth} · braking ${s.scores.braking} · shifting ${s.scores.shifting ?? '—'}`}</div>
       </div>
       <span class="actions"><button class="ghost" data-x="json">JSON</button><button class="ghost" data-x="csv">CSV</button><button class="ghost" data-x="gpx">GPX</button>${ride.raw ? '<button class="ghost" data-x="reanalyse">Re-analyse</button>' : ''}</span>
     </div>
     <article class="card ride-docs" id="rideDocs">
       <div class="card-head"><h3>Ride reports</h3><span class="muted" id="rideDocsInfo"></span></div>
-      <div class="row"><button data-doc="road">Road report</button><button data-doc="ws" id="wsDocBtn">Wrong-side report</button></div>
-      <p class="fine">Two small files to keep or send: the road (potholes, breakers, rough stretches with GPS) and the wrong-side vehicles (snapshots, plate, vehicle, rider, GPS) for traffic police. Save them to Files, iCloud Drive or Google Drive from the share sheet.</p>
+      <div class="row"><button data-doc="detail-jpg">Ride report image</button><button data-doc="detail-html" class="ghost">Ride report HTML</button></div>
+      <div class="row"><button data-doc="road" class="ghost">Road report</button><button data-doc="ws" id="wsDocBtn" class="ghost">Wrong-side report</button></div>
+      <p class="fine">Ride report: everything measured on this ride (route, speed, elevation, road, riding, engine, events), as an image for Photos / Gallery or an HTML file. Road and wrong-side reports: the potholes and the wrong-side vehicles (snapshots, plate, GPS) for traffic police. Save from the share sheet.</p>
     </article>
     ${s.imuBunchedPct != null && s.imuBunchedPct >= 30 ? `<p class="banner">The phone was too busy to keep up: ${s.imuBunchedPct}% of motion readings arrived bunched together (camera, dashcam and detector at once). Timings were rebuilt from the sensor rate; if this repeats, record the dashcam at 1080p.</p>` : ''}
     ${watchCard(ride)}
@@ -916,9 +984,9 @@ async function renderHistory() {
     return;
   }
   list.innerHTML = rides.map((r) => {
-    const s = r.summary; const [st] = SCORE_STATUS(s.scores.overall);
+    const s = r.summary; const sc = rideScore(s); const [st] = SCORE_STATUS(sc);
     return `<div class="item ride-item" data-id="${r.id}" role="button" tabindex="0">
-      <span class="ride-badge" style="color:var(--status-${st})">${s.scores.overall}</span>
+      <span class="ride-badge" style="color:var(--status-${st})">${sc ?? '—'}</span>
       <span><b>${new Date(s.startT).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</b><br>
       <span class="muted">${fmtDist(s.distanceKm)} · ${fmtDur(s.endT - s.startT)} · ${s.potholes} potholes · ${s.hardBrakes} hard brakes</span></span>
       <button class="ghost" data-del="${r.id}" aria-label="Delete ride">✕</button></div>`;

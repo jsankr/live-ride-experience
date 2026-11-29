@@ -26,6 +26,7 @@
   --status-warning: #fab219;
   --status-serious: #ec835a;
   --status-critical: #d03b3b;
+  --status-info: #7d8a96;
   --accent: #3987e5;
   --accent-text: #5b9cf0;   /* accent as text: 6.9:1 on page */
   --accent-fill: #2a6fc9;   /* under white text: 5.0:1 (was white on #3987e5, 3.6:1) */
@@ -548,3 +549,6 @@ table.events tr.sel td { background: color-mix(in srgb, var(--status-critical) 1
 .hud-wx-trend.up { color: #FF8A65; }
 .hud-wx-trend.down { color: #81D4FA; }
 .hud-wx-aqi { margin-left: 8px; padding: 0 5px; border-radius: 6px; font-weight: 800; text-shadow: none; opacity: .9; }
+
+
+.ride-done-img { width: 100%; max-height: 52vh; object-fit: contain; object-position: top; border-radius: 12px; background: #0d1216; display: block; -webkit-touch-callout: default; }
