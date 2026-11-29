@@ -4,6 +4,10 @@ import { createRoot } from 'react-dom/client';
 import L from 'leaflet';
 import { Shell } from './Shell.jsx';
 import { BUILD, MODULES } from '../public/js/build-id.js';
+import { applySkin, savedSkin } from '../public/js/skins.js';
+
+// the look first, so the page never flashes the classic colours
+try { applySkin(savedSkin()); } catch { /* no storage: classic look */ }
 
 // The ride controller binds once to the React shell after its DOM is available.
 window.L = L;

@@ -2,6 +2,31 @@
 
 A phone-first PWA (Progressive Web App) that captures every ride live and turns it into a coaching-grade report: potholes, bumps, road roughness, braking, acceleration, jerk, lean angle, g-force, altitude, gear and clutch timing, and engine temperatures. It also includes a **wrong-side vehicle reporter**, which captures photos, plate, location and time into a database.
 
+## Looks (themes)
+Setup → **Look** offers ten themes, each built after one of the rider's ChatGPT dashboard designs (A–J), plus **Classic**, the original look:
+
+| Look | From design | Feel |
+|---|---|---|
+| Obsidian Green (default) | H | near-black, lime glow |
+| Emerald Glass | B | deep green glass |
+| Midnight Analytics | A | navy-teal, green glow |
+| Neon Teal | G | teal glow |
+| Aqua Liquid Glass | F | blue-teal glass |
+| Cyber Technical | I | cyan and lime, technical |
+| Neon Sport | J | magenta and cyan |
+| Amber Touring | C | dark brown, orange sunset |
+| Adventure Explorer | E | forest green, lime |
+| Pearl White | D | light, white glass |
+
+What each look changes:
+- glass cards with glowing gradient edges;
+- coloured section icons and pill controls;
+- a floating tab bar;
+- drawn scenery behind the page (mountain ridges with glowing crests, mist, stars or sun, and a glowing road), generated as SVG from the theme's colours;
+- the full-screen camera's overlays as glass panels in the theme colour.
+
+Every look passes a 4.5:1 text-contrast test. The dashboard still fits one phone screen above the tab bar, so the mockups' extra spacing applies on wider screens only.
+
 ## Live dashboard
 
 [Open RideLens on GitHub Pages](https://jsankr.github.io/live-ride-experience/)

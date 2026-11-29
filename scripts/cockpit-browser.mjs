@@ -102,7 +102,9 @@ try {
   await page.waitForFunction(() => !!window.rideHarness);
   assert.equal(requests, 0);
   await page.getByRole('article', { name: 'Coolant thermometer' }).getByText('Needs OBD').waitFor();
-  assert.match(await page.locator('body').evaluate((element) => getComputedStyle(element).backgroundImage), /repeating-conic-gradient/);
+  // default look: Obsidian Green (from the rider's ChatGPT design H), drawn scenery behind the page
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.skin), 'obsidian');
+  assert.match(await page.locator('body').evaluate((element) => getComputedStyle(element).backgroundImage), /data:image\/svg\+xml/);
   await page.getByRole('button', { name: 'Get weather' }).click();
   await page.getByText('Forecast unavailable.', { exact: false }).waitFor();
   await page.getByRole('button', { name: 'Get weather' }).click();

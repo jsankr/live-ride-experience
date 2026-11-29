@@ -1,0 +1,243 @@
+/* RideLens skins: glass cards with glowing edges over drawn scenery, after the rider's
+   ChatGPT mockups. Active only when <html data-skin="…"> is set (skins.js sets the colour
+   tokens); without it the classic look applies unchanged. Colours here come from tokens. */
+
+/* ---------- page ---------- */
+:root[data-skin] body {
+  background:
+    var(--skin-hero) top center / 100% 280px no-repeat,
+    radial-gradient(120% 60% at 50% 0, var(--skin-glow-soft), transparent 60%),
+    var(--page);
+  background-attachment: scroll;
+}
+:root[data-skin] body::after { /* the scenery fades into the page below the header */
+  content: ""; position: absolute; left: 0; right: 0; top: 200px; height: 90px; pointer-events: none; z-index: -1;
+  background: linear-gradient(to bottom, transparent, var(--page));
+}
+
+/* ---------- top bar ---------- */
+:root[data-skin] .topbar {
+  background: linear-gradient(to bottom, var(--glass), transparent);
+  border-bottom: 0;
+}
+:root[data-skin] .brand { font-size: 1.15rem; font-weight: 800; letter-spacing: -.02em; }
+:root[data-skin] .brand svg { color: var(--accent); filter: drop-shadow(0 0 6px var(--skin-glow)); width: 26px; height: 26px; }
+:root[data-skin] .chip {
+  background: var(--glass); border: 1px solid var(--glass-edge); color: var(--text-primary);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); padding: 5px 10px;
+}
+:root[data-skin] .chip.on i { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+:root[data-skin] .rec {
+  background: linear-gradient(135deg, var(--skin-accent-2), var(--accent));
+  color: var(--on-accent); box-shadow: 0 0 18px var(--skin-glow), inset 0 1px 0 rgba(255, 255, 255, .35);
+  padding: 10px 18px; font-weight: 800;
+}
+:root[data-skin] .rec .rec-dot { background: var(--on-accent); }
+:root[data-skin] .rec[aria-pressed="true"] { background: linear-gradient(135deg, #ff6b6b, #d63031); color: #fff; box-shadow: 0 0 18px rgba(214, 48, 49, .55); }
+
+/* ---------- headings ---------- */
+:root[data-skin] .cockpit-heading { padding: 6px 2px 4px; }
+:root[data-skin] .cockpit h1 { letter-spacing: -.035em; text-shadow: 0 2px 18px rgba(0, 0, 0, .45); }
+:root[data-skin] .cockpit-heading p { color: var(--text-secondary); font-size: .82rem; }
+
+/* ---------- glass cards (dashboard and every other screen) ---------- */
+:root[data-skin] .glass,
+:root[data-skin] .card,
+:root[data-skin] .stat,
+:root[data-skin] .item,
+:root[data-skin] .clip {
+  background:
+    linear-gradient(160deg, var(--panel-top), var(--panel-bottom)) padding-box,
+    linear-gradient(160deg, var(--skin-edge-strong), var(--glass-edge) 40%, transparent 70%, var(--glass-edge)) border-box;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .35), 0 0 22px var(--skin-glow-soft), inset 0 1px 0 rgba(255, 255, 255, .06);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2);
+}
+:root[data-skin-scheme="light"] .glass,
+:root[data-skin-scheme="light"] .card { box-shadow: 0 10px 26px rgba(30, 60, 40, .12), inset 0 1px 0 #fff; }
+:root[data-skin] .condition-grid .glass {
+  background: linear-gradient(160deg, var(--surface-2), var(--surface-1)) padding-box, linear-gradient(160deg, var(--glass-edge), transparent) border-box;
+  border-radius: 14px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+:root[data-skin] .cockpit-panels { gap: 12px; }
+:root[data-skin] .cockpit { gap: 12px; }
+:root[data-skin] .cockpit h2 { font-size: 1.02rem; font-weight: 750; letter-spacing: -.015em; display: flex; align-items: center; gap: 8px; }
+
+/* section icons in the accent colour, like the mockups (mask = shape, colour from token) */
+:root[data-skin] .cockpit-route h2::before,
+:root[data-skin] .cockpit-conditions > .panel-heading h2::before,
+:root[data-skin] .cockpit-trend h2::before,
+:root[data-skin] .cockpit-noise h2::before,
+:root[data-skin] .cockpit-air h2::before,
+:root[data-skin] .trip-card h3::before,
+:root[data-skin] .music-card h3::before {
+  content: ""; width: 20px; height: 20px; flex: none; background: var(--accent);
+  -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat;
+  filter: drop-shadow(0 0 4px var(--skin-glow));
+}
+:root[data-skin] .cockpit-route { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='6' cy='19' r='2.5'/%3E%3Cpath d='M8.5 19H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h7'/%3E%3Cpath d='M18 2.5a2.5 2.5 0 0 1 2.5 2.5c0 2-2.5 4-2.5 4s-2.5-2-2.5-4A2.5 2.5 0 0 1 18 2.5Z'/%3E%3C/svg%3E"); }
+:root[data-skin] .cockpit-conditions { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 21 9 3M20 21 15 3M12 5v2M12 11v2M12 17v3'/%3E%3C/svg%3E"); }
+:root[data-skin] .cockpit-air { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.5 19 2c1 2 2 4.2 1 8-1.3 5.4-5 10-9 10Z'/%3E%3Cpath d='M2 21c0-3 1.9-5.4 5.1-6'/%3E%3C/svg%3E"); }
+:root[data-skin] .cockpit-trend { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M5 20v-6M10 20V9M15 20v-9M20 20V4'/%3E%3C/svg%3E"); }
+:root[data-skin] .cockpit-noise { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0M12 18v3'/%3E%3C/svg%3E"); }
+:root[data-skin] .trip-card { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21s-6-5.3-6-11a6 6 0 0 1 12 0c0 5.7-6 11-6 11Z'/%3E%3Ccircle cx='12' cy='10' r='2.2'/%3E%3C/svg%3E"); }
+:root[data-skin] .music-card { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18V5l11-2v13'/%3E%3Ccircle cx='6' cy='18' r='3'/%3E%3Ccircle cx='17' cy='16' r='3'/%3E%3C/svg%3E"); }
+:root[data-skin] .trip-card h3, :root[data-skin] .music-card h3 { display: flex; align-items: center; gap: 8px; font-size: 1.02rem; text-transform: none; letter-spacing: -.015em; color: var(--text-primary); }
+
+/* ---------- controls ---------- */
+:root[data-skin] .cockpit-control,
+:root[data-skin] button.ghost {
+  background: var(--glass); color: var(--text-primary);
+  border: 1px solid var(--glass-edge); border-radius: 999px;
+}
+:root[data-skin] .cockpit-control[aria-pressed="true"],
+:root[data-skin] .trend-controls .cockpit-control[aria-pressed="true"] {
+  background: linear-gradient(135deg, var(--skin-accent-2), var(--accent)); color: var(--on-accent);
+  border-color: transparent; box-shadow: 0 0 12px var(--skin-glow);
+}
+:root[data-skin] .cockpit-control:hover:not(:disabled):not([aria-pressed="true"]) { border-color: var(--accent); color: var(--accent-text); }
+:root[data-skin] :where(main button:not(.ghost, .cockpit-control, .cockpit-link, .chip-go, .yt-btn, .danger, .hud-btn, .hud-capture, .skin-opt, .place, [data-ev], [aria-pressed])) {
+  background: linear-gradient(135deg, var(--skin-accent-2), var(--accent)); color: var(--on-accent);
+  box-shadow: 0 0 14px var(--skin-glow-soft); border-radius: 14px;
+}
+:root[data-skin] .yt-btn { background: var(--glass); color: var(--text-primary); border: 1px solid var(--glass-edge); }
+:root[data-skin] #ytPlay, :root[data-skin] #mfPlay {
+  background: radial-gradient(circle at 35% 30%, var(--skin-accent-2), var(--accent)); color: var(--on-accent);
+  box-shadow: 0 0 22px var(--skin-glow); border: 0;
+}
+:root[data-skin] input:not([type]), :root[data-skin] input[type="text"], :root[data-skin] input[type="password"],
+:root[data-skin] select, :root[data-skin] textarea { background: var(--surface-2); border: 1px solid var(--glass-edge); border-radius: 12px; }
+:root[data-skin] .cockpit-link, :root[data-skin] .weather-attribution a { color: var(--accent-text); }
+
+/* ---------- readings: glow on the numbers that matter ---------- */
+:root[data-skin] .gauge-reading { text-shadow: 0 0 14px var(--skin-glow); }
+:root[data-skin] .metric-title span { background: transparent; color: var(--accent); }
+:root[data-skin] .noise-level strong { color: var(--accent); }
+
+/* ---------- route: glowing terrain plane ---------- */
+:root[data-skin] .route-stage { background: radial-gradient(ellipse at 52% 60%, var(--skin-glow-soft), transparent 70%); }
+:root[data-skin] .route-plane {
+  background-color: var(--surface-1);
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px), radial-gradient(ellipse at 55% 58%, var(--surface-2), var(--surface-1) 75%);
+  border-color: var(--skin-edge-strong);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, .5), 0 0 24px var(--skin-glow-soft), inset 0 0 30px var(--skin-glow-soft);
+}
+:root[data-skin] .route-angled .route-plane {
+  box-shadow: 0 3px var(--surface-3), 0 7px var(--surface-2), 0 11px var(--surface-1), 0 28px 22px rgba(0, 0, 0, .55), 0 0 30px var(--skin-glow-soft);
+}
+
+/* ---------- trip card: scenery on the right, as in the mockups ---------- */
+:root[data-skin] .trip-card { overflow: hidden; }
+:root[data-skin] .trip-card::after {
+  content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: 46%; pointer-events: none; z-index: 0;
+  background: var(--skin-scene) right bottom / cover no-repeat;
+  -webkit-mask: linear-gradient(to right, transparent, #000 55%); mask: linear-gradient(to right, transparent, #000 55%);
+  opacity: .9;
+}
+:root[data-skin] .trip-card > * { position: relative; z-index: 1; }
+:root[data-skin] .chip-go { background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 999px; color: var(--text-primary); }
+
+/* ---------- floating tab bar ---------- */
+:root[data-skin] .tabbar {
+  left: 10px; right: 10px; bottom: calc(8px + env(safe-area-inset-bottom)); height: var(--tabbar-h); padding: 4px;
+  border-radius: 22px; border: 1px solid var(--glass-edge);
+  background: var(--glass); box-shadow: 0 10px 28px rgba(0, 0, 0, .45), 0 0 18px var(--skin-glow-soft);
+}
+:root[data-skin] .tabbar button { border-radius: 16px; transition: background .15s; }
+:root[data-skin] .tabbar button.active {
+  color: var(--accent-text); background: linear-gradient(180deg, var(--skin-glow-soft), transparent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+:root[data-skin] .tabbar button.active svg { filter: drop-shadow(0 0 6px var(--skin-glow)); }
+:root[data-skin] .trip-fab, :root[data-skin] .music-fab { background: var(--glass); border: 1px solid var(--glass-edge); box-shadow: 0 0 14px var(--skin-glow-soft); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+
+/* ---------- full-screen camera: glass overlays in the skin colours (mockups L, M, P) ---------- */
+:root[data-skin] .hud-pill, :root[data-skin] .hud-speed, :root[data-skin] .hud-stats > span, :root[data-skin] .hud-btn,
+:root[data-skin] .hud-eta, :root[data-skin] .hud-zoom, :root[data-skin] .hud-clock {
+  background: rgba(8, 12, 14, .42);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+:root[data-skin] .hud-speed { border-radius: 22px; padding: 6px 16px; }
+:root[data-skin] .hud-speed b { color: #fff; text-shadow: 0 0 18px var(--skin-glow); }
+:root[data-skin] .hud-speed small { color: var(--accent); opacity: 1; font-weight: 700; }
+:root[data-skin] .hud-btn { border-radius: 18px; color: #fff; }
+:root[data-skin] .hud-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 38%, rgba(8, 12, 14, .5)); border-color: var(--accent); box-shadow: 0 0 14px var(--skin-glow); }
+:root[data-skin] .hud-btn#hudRide[aria-pressed="true"] { background: rgba(214, 48, 49, .6); border-color: #ff7675; box-shadow: 0 0 14px rgba(214, 48, 49, .5); }
+:root[data-skin] .hud-turn:not([hidden]) { background: color-mix(in srgb, var(--accent) 30%, rgba(8, 12, 14, .55)); border: 1px solid var(--accent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 0 16px var(--skin-glow-soft); }
+:root[data-skin] .hud-turn-icon svg { color: var(--accent); filter: drop-shadow(0 0 6px var(--skin-glow)); }
+:root[data-skin] .hud-map { border-color: var(--accent); box-shadow: 0 0 18px var(--skin-glow-soft), 0 4px 14px rgba(0, 0, 0, .35); }
+:root[data-skin] .hud-stats b { color: #fff; }
+:root[data-skin] .hud-pill.on i { background: #ff4d4f; box-shadow: 0 0 8px #ff4d4f; }
+
+/* ---------- skin picker (Setup) ---------- */
+.skin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin: 8px 0; }
+.skin-opt { position: relative; display: grid; gap: 6px; padding: 6px; border-radius: 14px; border: 2px solid var(--border); background: var(--surface-1); color: var(--text-primary); text-align: left; font-weight: 600; font-size: 13px; cursor: pointer; }
+.skin-opt[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 14px var(--skin-glow, transparent); }
+.skin-opt .skin-prev { height: 64px; border-radius: 10px; background-size: cover; background-position: center bottom; border: 1px solid rgba(255, 255, 255, .15); }
+.skin-opt small { color: var(--text-muted); font-weight: 500; }
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-skin] .glass, :root[data-skin] .card { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--surface-1); }
+}
+
+/* card titles: sentence case, larger, with a glowing accent mark (mockups use title text, not small caps) */
+:root[data-skin] .card-head h3, :root[data-skin] .card > h3 {
+  display: flex; align-items: center; gap: 8px; text-transform: none; letter-spacing: -.01em;
+  font-size: 1rem; font-weight: 750; color: var(--text-primary);
+}
+:root[data-skin] .card-head h3::before, :root[data-skin] .card > h3::before {
+  content: ""; width: 8px; height: 8px; border-radius: 50%; flex: none;
+  background: var(--accent); box-shadow: 0 0 10px var(--accent);
+}
+:root[data-skin] .trip-card h3::before, :root[data-skin] .music-card h3::before { width: 20px; height: 20px; border-radius: 0; box-shadow: none; }
+:root[data-skin] .card-head h3 { text-transform: none; }
+
+/* narrow phones: the larger brand, pills and Start ride button must still fit one row */
+@media (max-width: 430px) {
+  :root[data-skin] .topbar { gap: 7px; padding-inline: 10px; }
+  :root[data-skin] .brand { font-size: .95rem; gap: 5px; }
+  :root[data-skin] .brand svg { width: 22px; height: 22px; }
+  :root[data-skin] .chips { gap: 4px; }
+  :root[data-skin] .chip { padding: 3px 6px; gap: 4px; font-size: 10.5px; }
+  :root[data-skin] .rec { padding: 8px 11px; gap: 6px; font-size: .85rem; }
+}
+@media (max-width: 365px) {
+  :root[data-skin] .topbar { gap: 6px; }
+  :root[data-skin] .brand { font-size: .86rem; gap: 4px; }
+  :root[data-skin] .brand svg { width: 19px; height: 19px; }
+  :root[data-skin] .chip { padding: 3px 5px; gap: 3px; font-size: 10px; }
+  :root[data-skin] .rec { padding: 8px 10px; font-size: .8rem; gap: 6px; }
+}
+@media (max-width: 365px) {
+  /* the logo mark alone; the two half-width cards keep their buttons on screen */
+  :root[data-skin] .brand { font-size: 0; }
+  :root[data-skin] .brand svg { width: 24px; height: 24px; }
+  :root[data-skin] .cockpit-trend h2::before, :root[data-skin] .cockpit-noise h2::before { display: none; }
+}
+@media (max-width: 430px) {
+  :root[data-skin] .cockpit-trend h2, :root[data-skin] .cockpit-noise h2 { font-size: .9rem; }
+}
+@media (max-width: 365px) {
+  :root[data-skin] .cockpit-trend h2, :root[data-skin] .cockpit-noise h2 { font-size: .8rem; }
+}
+
+/* phones: the dashboard must fit above the tab bar on one screen (readable at a glance
+   while riding), so the extra air of the mockups is kept to wider screens */
+@media (max-width: 700px) {
+  :root[data-skin] .cockpit { gap: 7px; }
+  :root[data-skin] .cockpit-panels { gap: 6px; }
+  :root[data-skin] .cockpit-heading { padding: 0 2px; }
+  :root[data-skin] .cockpit h2 { font-size: .9rem; gap: 6px; }
+  :root[data-skin] .cockpit-route h2::before, :root[data-skin] .cockpit-conditions > .panel-heading h2::before,
+  :root[data-skin] .cockpit-trend h2::before, :root[data-skin] .cockpit-noise h2::before, :root[data-skin] .cockpit-air h2::before { width: 16px; height: 16px; }
+  :root[data-skin] .glass { border-radius: 16px; }
+  :root[data-skin] .tabbar { left: 8px; right: 8px; bottom: calc(4px + env(safe-area-inset-bottom)); border-radius: 20px; }
+}
+@media (max-width: 700px) {
+  :root[data-skin] .cockpit-trend h2::before, :root[data-skin] .cockpit-noise h2::before { display: none; }
+  :root[data-skin] .ride-metrics h2 { display: block; }
+  :root[data-skin] .tabbar { height: calc(var(--tabbar-h) - 4px); }
+}

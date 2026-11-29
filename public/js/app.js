@@ -6,6 +6,7 @@ import { createYouTubePlayer, parseYouTubeLink, youTubeLinkIn } from './ytplayer
 import { summarizeRoad, summarizeWrongSide, roadReportHtml, wrongSideReportHtml, blobToDataUrl, stampedSnapshot } from './ride-reports.js';
 import { parseCommand, startVoice, voiceSupported, listenOnce, placeFromSpeech } from './voice.js';
 import { BUILD } from './build-id.js';
+import { SKINS, SKIN_ORDER, DEFAULT_SKIN, applySkin, sceneSvg, svgUrl } from './skins.js';
 window.__RIDELENS_APP_BUILD = BUILD;
 // The opposite mix (fresh app code, stale cached page shell) is caught here: refresh the
 // shell past the browser cache and reload once, instead of running against the wrong page.
@@ -38,7 +39,7 @@ const G = 9.80665;
 
 // ---------------- settings ----------------
 const settings = (() => {
-  const def = { camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcBurn: false, w3wKey: '', rawLog: false, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true };
+  const def = { skin: DEFAULT_SKIN, camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcBurn: false, w3wKey: '', rawLog: false, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true };
   try {
     const v = { ...def, ...JSON.parse(localStorage.getItem('ridelens.settings') || '{}') };
     if (typeof v.invertYaw === 'boolean') v.invertYaw = v.invertYaw ? 'invert' : ''; // migrate old checkbox
@@ -59,8 +60,25 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 function applyTheme() {
   if (settings.theme) document.documentElement.dataset.theme = settings.theme; else delete document.documentElement.dataset.theme;
+  applySkin(settings.skin);
+  window.dispatchEvent(new Event('ridelens:skin')); // canvases redraw in the new colours
 }
 applyTheme();
+
+// ---------------- look picker (Setup) ----------------
+function renderSkinPicker() {
+  const opts = [...SKIN_ORDER.map((id) => [id, SKINS[id].name, `from your design ${SKINS[id].from}`, svgUrl(sceneSvg(SKINS[id], { width: 600, height: 240 }))]),
+    ['classic', 'Classic', 'the original RideLens look', '']];
+  $('skinGrid').innerHTML = opts.map(([id, name, note, art]) => `<button type="button" class="skin-opt" data-skin="${id}" aria-pressed="${settings.skin === id}">
+    <span class="skin-prev" style="${art ? `background-image:${esc(art)}` : 'background:linear-gradient(135deg,#1a1a19,#3987e5)'}"></span>
+    <span>${esc(name)}<br><small>${esc(note)}</small></span></button>`).join('');
+}
+$('skinGrid').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-skin]'); if (!b) return;
+  settings.skin = b.dataset.skin; saveSettings(); applyTheme(); renderSkinPicker();
+  toast(`Look: ${SKINS[settings.skin]?.name || 'Classic'}`);
+});
+renderSkinPicker();
 
 function toast(msg, ms = 2600) {
   const t = $('toast'); t.textContent = msg; t.classList.add('show');
