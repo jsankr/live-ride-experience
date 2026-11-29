@@ -120,6 +120,20 @@ try {
   await page.getByRole('button',{name:'Restore original appearances'}).click();
   await page.getByRole('navigation',{name:'RideLens'}).getByRole('button',{name:'Live',exact:true}).click();
   assert.equal(await page.locator('html').getAttribute('data-dashboard-theme'),null);
+  for(const id of await dashboardPicker.locator('option').evaluateAll(es=>es.map(e=>e.value))) {
+    await page.evaluate(async id=>{
+      const {applyAppearance}=await import('/js/appearance.js');
+      applyAppearance(document.documentElement,'dashboard',id,localStorage);
+    },id);
+    for(const [width,height] of [[390,844],[768,1024],[1440,900]]) {
+      await page.setViewportSize({width,height});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Dashboard overflow: '+id+' '+width);
+      assert.ok(await page.locator('#recBtn').isVisible());
+      if(screenshots) await page.screenshot({path:join(screenshots,'dashboard-'+id+'-'+width+'.png'),animations:'disabled',fullPage:true});
+    }
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.evaluate(()=>{delete document.documentElement.dataset.dashboardTheme;localStorage.removeItem('ridelens.lab.dashboard');});
   await page.getByRole('article', { name: 'Coolant thermometer' }).getByText('Needs OBD').waitFor();
   assert.match(await page.locator('body').evaluate((element) => getComputedStyle(element).backgroundImage), /repeating-conic-gradient/);
   await page.getByRole('button', { name: 'Get weather' }).click();
