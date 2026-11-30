@@ -1073,6 +1073,9 @@ $('camToggle').addEventListener('click', async () => {
 function setImmersive(on) {
   immersive = on;
   document.body.classList.toggle('immersive', on);
+  // The controls must be inside camBox for native element fullscreen.
+  if (on) $('hud').querySelector('.hud-lower').append($('musicFab'));
+  else $('tripQuick').before($('musicFab'));
   clearInterval(hudTimer);
   if (on) {
     try { $('camBox').requestFullscreen?.({ navigationUI: 'hide' })?.catch?.(() => {}); } catch { /* iPhone: no element full screen; the fixed full-window layout is used */ }
@@ -2091,6 +2094,7 @@ $('cameraMusicForward').addEventListener('click', () => controlCameraMusic('forw
 // control the separate YouTube Music app.
 function renderMusic(st) {
   if (st.notice !== undefined) { if (st.notice) $('ytMsg').textContent = st.notice; else if (/Skipping|Stopped/.test($('ytMsg').textContent)) $('ytMsg').textContent = ''; return; }
+  if (st.playing && !cameraAudio.paused) cameraAudio.pause();
   $('ytTitle').textContent = st.title || '';
   for (const id of ['ytPlay', 'mfPlay']) $(id).classList.toggle('on', !!(st.playing || st.buffering));
   for (const id of ['ytPause', 'mfPause']) $(id).classList.toggle('on', !(st.playing || st.buffering));
@@ -2099,7 +2103,10 @@ function musicReady() { return !!settings.ytLink; }
 // Floating controls hide while the Music card itself is on screen: they would duplicate its
 // buttons and cover the YouTube player (YouTube's terms require it to stay unobstructed).
 new IntersectionObserver(([e]) => { musicCardVisible = e.isIntersecting; refreshMusicFab(); }, { threshold: 0.15 }).observe($('musicCard'));
-function refreshMusicFab() { $('musicFab').hidden = currentView !== 'live' || !musicReady() || musicCardVisible; }
+function refreshMusicFab() {
+  const showControls = currentView === 'wrongside' || (currentView === 'live' && !musicCardVisible);
+  $('musicFab').hidden = !musicReady() || !showControls;
+}
 function refreshMusicUi() {
   $('ytSetupLabel').textContent = musicReady() ? 'Change playlist' : 'Set your YouTube Music playlist';
   $('ytSetup').open = !musicReady();
