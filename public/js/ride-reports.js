@@ -5,6 +5,8 @@
 // The summarise* functions are pure (unit-tested); the HTML builders take images that the
 // browser has already turned into data URLs, so each file opens anywhere, offline.
 
+import { recordedRouteSegments } from './ride-detail.js';
+
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const gmaps = (lat, lon) => `https://maps.google.com/?q=${lat},${lon}`;
 const fmtT = (t) => new Date(t).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -71,17 +73,18 @@ svg.route{width:100%;height:auto;background:var(--card);border-radius:10px}
 footer{font-size:.8rem;color:var(--muted)}`;
 
 function routeSvg(ride, marks) {
-  const pts = (ride.track || []).filter((p) => Number.isFinite(p.lat));
+  const segments = recordedRouteSegments(ride.track, ride.summary);
+  const pts = segments.flat();
   if (pts.length < 2) return '';
   const lat0 = pts.reduce((a, p) => a + p.lat, 0) / pts.length, kx = Math.cos(lat0 * Math.PI / 180);
   const xs = pts.map((p) => p.lon * kx), ys = pts.map((p) => p.lat);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const W = 800, H = 480, pad = 24, span = Math.max(x1 - x0, (y1 - y0) * W / H, 1e-4), k = (W - 2 * pad) / span;
   const P = (lat, lon) => [(W / 2 + (lon * kx - (x0 + x1) / 2) * k).toFixed(1), (H / 2 - (lat - (y0 + y1) / 2) * k).toFixed(1)];
-  const line = pts.map((p) => P(p.lat, p.lon).join(',')).join(' ');
+  const lines = segments.map((segment) => `<polyline points="${segment.map((p) => P(p.lat, p.lon).join(',')).join(' ')}" fill="none" stroke="#7a8796" stroke-width="4" stroke-linejoin="round"/>`).join('');
   const dots = marks.filter((m) => Number.isFinite(m.lat)).map((m) => { const [x, y] = P(m.lat, m.lon); return `<circle cx="${x}" cy="${y}" r="7" fill="${m.color}" stroke="#fff" stroke-width="2"><title>${esc(m.title)}</title></circle>`; }).join('');
   const [sx, sy] = P(pts[0].lat, pts[0].lon), [ex, ey] = P(pts[pts.length - 1].lat, pts[pts.length - 1].lon);
-  return `<svg class="route" viewBox="0 0 ${W} ${H}" role="img" aria-label="Route with hazards"><polyline points="${line}" fill="none" stroke="#7a8796" stroke-width="4" stroke-linejoin="round"/>${dots}
+  return `<svg class="route" viewBox="0 0 ${W} ${H}" role="img" aria-label="Route with hazards">${lines}${dots}
 <circle cx="${sx}" cy="${sy}" r="8" fill="#2e7d32"/><circle cx="${ex}" cy="${ey}" r="8" fill="#15191f" stroke="#fff" stroke-width="2"/></svg>`;
 }
 

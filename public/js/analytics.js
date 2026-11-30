@@ -142,7 +142,7 @@ export function createAnalyzer(options = {}) {
     speed: 0, speedSrc: 'none', speedHist: [], refAccel: null, refAccelT: 0, obdSpeedT: 0,
     maxSpeed: 0, speedSum: 0, speedN: 0,
     // position
-    fix: null, lastTrackT: 0, distance: 0, alt: null, altRef: null, ascent: 0, descent: 0,
+    fix: null, lastTrackT: 0, trackDistance: 0, trackJump: false, distance: 0, alt: null, altRef: null, ascent: 0, descent: 0,
     minAlt: Infinity, maxAlt: -Infinity,
     // events
     events: [], pendingImpact: null, lastImpactT: 0,
@@ -537,6 +537,7 @@ export function createAnalyzer(options = {}) {
     const speed = sf.speed;
     fix = { ...fix, heading: Number.isFinite(fix.heading) && fix.heading >= 0 ? fix.heading : null };
     if (prev && !sf.jump) s.distance += sf.stepM;
+    s.trackJump ||= sf.jump;
     let heading = fix.heading;
     if ((heading == null || Number.isNaN(heading)) && prev) {
       const y = Math.sin((fix.lon - prev.lon) * D2R) * Math.cos(fix.lat * D2R);
@@ -569,8 +570,11 @@ export function createAnalyzer(options = {}) {
       s.lastTrackT = t;
       s.track.push({
         t, lat: fix.lat, lon: fix.lon, alt: s.alt != null ? +s.alt.toFixed(1) : null,
+        gpsStepM: s.distance - s.trackDistance, gpsJump: s.trackJump,
         v: +(s.speed * 3.6).toFixed(1), rough: +s.roughRms.toFixed(2), lean: +s.lean.toFixed(1),
       });
+      s.trackDistance = s.distance;
+      s.trackJump = false;
     }
   }
 
