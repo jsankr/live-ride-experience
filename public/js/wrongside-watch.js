@@ -571,7 +571,7 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
     } catch (e) { onStatus?.({ error: e.message }); } finally { if (!stopped) setTimeout(tick, wait); }
   }
   tick();
-  const stop = () => { stopped = true; overlay?.getContext('2d').clearRect(0, 0, overlay.width, overlay.height); };
+  const stop = () => { stopped = true; for (const f of follower.due(Infinity, [])) { if (f.context?.blob || f.shots.length) onAlert?.({ ...f.alert, shots: f.shots, context: f.context }); } overlay?.getContext('2d').clearRect(0, 0, overlay.width, overlay.height); };
   // summary for the ride report: did the watcher get to look often enough, and what it passed on
   stop.diagnostics = () => ({
     minutes: +((performance.now() - started) / 60000).toFixed(1), checks: stats.checks,

@@ -42,9 +42,10 @@ const G = 9.80665;
 
 // ---------------- settings ----------------
 const settings = (() => {
-  const def = { skin: DEFAULT_SKIN, camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcBurn: false, w3wKey: '', rawLog: false, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true };
+  const def = { skin: DEFAULT_SKIN, camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcBurn: false, w3wKey: '', rawLog: true, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true };
   try {
     const v = { ...def, ...JSON.parse(localStorage.getItem('ridelens.settings') || '{}') };
+    if (!v.rawLogDefaultV2) { v.rawLog = true; v.rawLogDefaultV2 = true; }
     if (typeof v.invertYaw === 'boolean') v.invertYaw = v.invertYaw ? 'invert' : ''; // migrate old checkbox
     return v;
   } catch { return def; }
@@ -1247,13 +1248,13 @@ async function capture(detection = null) {
     navigator.vibrate?.(60);
     // focus on the detected vehicle before the full-resolution frames are taken
     let focused = false, zoomed = null, frames, fix;
-    if (detection?.shots?.length) {
+    if (detection?.shots?.length || detection?.context?.blob) {
       // hands-free: the watcher already followed the vehicle and kept sensor-resolution shots
       // of it from the very frames it was measured in (focused on it where the phone allows),
       // so nothing is zoomed or re-shot here, and the detector never pauses
       const ctx = detection.context;
       frames = [...(ctx?.blob ? [{ blob: ctx.blob, t: ctx.t, key: true, frameBox: ctx.frameBox }] : []),
-        ...detection.shots.map((s) => ({ blob: s.blob, t: s.t, key: !ctx?.blob && s === detection.shots[0], subjectBox: s.subjectBox, frameBox: s.frameBox, distanceM: s.distanceM, subject: true }))];
+        ...(detection.shots || []).map((s) => ({ blob: s.blob, t: s.t, key: !ctx?.blob && s === detection.shots[0], subjectBox: s.subjectBox, frameBox: s.frameBox, distanceM: s.distanceM, subject: true }))];
       fix = await evidenceLocation.fixAt(ctx?.t ?? capturedAt);
       focused = true;
     } else if (detection?.box) {
