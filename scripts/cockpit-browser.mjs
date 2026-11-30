@@ -452,12 +452,17 @@ try {
   await say('volume down', () => document.getElementById('hudHeard').textContent === 'Music volume 80%');
   await say('volume up', () => document.getElementById('hudHeard').textContent === 'Music volume 90%');
   await say('pause music', () => document.getElementById('cameraMusicAudio').paused);
-  await say('fast forward', () => document.getElementById('cameraMusicAudio').currentTime >= 10);
-  await say('rewind', () => document.getElementById('cameraMusicAudio').currentTime < 2);
-  await say('stop music', () => document.getElementById('cameraMusicAudio').currentTime === 0);
+  const pausedAt = await audio.evaluate((el) => el.currentTime);
+  await say('fast forward', () => document.getElementById('hudHeard').textContent === 'Skipped forward 10 seconds');
+  assert.ok(Math.abs(await audio.evaluate((el) => el.currentTime) - Math.min(30, pausedAt + 10)) < 0.1);
+  await say('rewind', () => document.getElementById('hudHeard').textContent === 'Rewound 10 seconds');
+  assert.ok(Math.abs(await audio.evaluate((el) => el.currentTime) - Math.min(20, pausedAt)) < 0.1);
+  await say('stop music', () => document.getElementById('hudHeard').textContent === 'Music stopped');
+  assert.equal(await audio.evaluate((el) => el.currentTime), 0);
   await say('RideLens history', () => document.querySelector('#view-history.active') && !document.body.classList.contains('immersive'));
   await say('stop the ride', () => document.getElementById('recLabel').textContent !== 'Stop');
   assert.ok(await voicePage.evaluate(() => window.__sr.starts >= 5), 'listener restarted itself after each phrase');
+  assert.deepEqual(errors, []);
   await voiceCtx.close();
 
   const offline = await browser.newContext();
