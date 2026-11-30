@@ -1991,7 +1991,7 @@ $('tripStart').addEventListener('click', () => {
 
 // ---------------- local camera music ----------------
 const cameraAudio = $('cameraMusicAudio');
-let cameraAudioUrl, cameraAudioContext, cameraGain;
+let cameraAudioUrl, cameraAudioContext, cameraGain, cameraVolume = 1;
 const cameraMusicPlay = $('cameraMusicPlay');
 
 function cameraMusicFeedback(message) {
@@ -2022,8 +2022,7 @@ async function controlCameraMusic(action) {
         if (AudioContext && !cameraAudioContext) {
           cameraAudioContext = new AudioContext();
           cameraGain = cameraAudioContext.createGain();
-          cameraGain.gain.value = cameraAudio.volume;
-          cameraAudio.volume = 1;
+          cameraGain.gain.value = cameraVolume;
           cameraAudioContext.createMediaElementSource(cameraAudio).connect(cameraGain);
           cameraGain.connect(cameraAudioContext.destination);
         }
@@ -2045,11 +2044,10 @@ async function controlCameraMusic(action) {
         return action === 'back' ? 'Rewound 10 seconds' : 'Skipped forward 10 seconds';
       case 'louder':
       case 'quieter': {
-        const volume = cameraGain?.gain ?? cameraAudio;
-        const key = cameraGain ? 'value' : 'volume';
-        const level = Math.max(0, Math.min(1, volume[key] + (action === 'louder' ? .1 : -.1)));
-        volume[key] = level;
-        return `Music volume ${Math.round(level * 100)}%`;
+        cameraVolume = Math.max(0, Math.min(1, cameraVolume + (action === 'louder' ? .1 : -.1)));
+        if (cameraGain) cameraGain.gain.value = cameraVolume;
+        else if (!window.AudioContext && !window.webkitAudioContext) cameraAudio.volume = cameraVolume;
+        return `Music volume ${Math.round(cameraVolume * 100)}%`;
       }
     }
   } catch (error) {
