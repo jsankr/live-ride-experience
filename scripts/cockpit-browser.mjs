@@ -229,6 +229,14 @@ try {
   await page.getByRole('article', { name: 'Speedometer' }).getByText('mph').waitFor();
   await page.getByRole('button', { name: 'Clear weather' }).click();
   await page.getByText('Location needed').waitFor();
+  await page.evaluate(() => {
+    window.infographicLabels = [];
+    const original = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
+      window.infographicLabels.push(String(text));
+      return original.call(this, text, ...args);
+    };
+  });
   await page.locator('#recBtn').click();
   await page.locator('#view-report.active #reportBody h2').first().waitFor();
   // end of ride: detailed report as an image (for Photos / Gallery) and as an HTML file
@@ -236,6 +244,9 @@ try {
   await done.locator('img.ride-done-img').waitFor();
   const img = await done.locator('img.ride-done-img').evaluate((el) => el.decode().then(() => ({ w: el.naturalWidth, h: el.naturalHeight })));
   assert.equal(img.w, 1080); assert.ok(img.h > 3500, `report image ${img.h} px tall`);
+  const labels = await page.evaluate(() => window.infographicLabels);
+  for (const label of ['Severity distribution', 'Peak activity minutes', 'Road, riding & safety indicators']) assert.ok(labels.includes(label), `Missing JPG infographic label: ${label}`);
+  assert.ok(labels.some(label => label.startsWith('Event overview')));
   const [jpg] = await Promise.all([page.waitForEvent('download'), done.getByRole('button', { name: 'Save image (JPG)' }).click()]);
   assert.match(jpg.suggestedFilename(), /^RideLens_ride_.*\.jpg$/);
   assert.deepEqual([...(await readFile(await jpg.path())).subarray(0, 3)], [0xff, 0xd8, 0xff], 'a real JPEG');
