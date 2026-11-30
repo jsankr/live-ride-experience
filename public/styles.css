@@ -431,6 +431,8 @@ body:not(.immersive) .hud > :not(.hud-lower),
 body:not(.immersive) .hud-stats { display: none !important; }
 body:not(.immersive) .camera-music { position: absolute; left: 8px; bottom: 8px; }
 .hud-lower { grid-row: 4; display: grid; justify-items: start; gap: 6px; }
+.hud .music-fab { position: static; z-index: auto; pointer-events: none; }
+.hud .music-fab button { height: 44px; }
 .camera-music {
   display: inline-flex; align-items: center; border-radius: 999px; pointer-events: none;
   background: rgb(12 16 20 / 91%); border: 1px solid rgb(255 255 255 / 28%);
@@ -479,7 +481,7 @@ body.immersive .cam .hud:not([hidden]) { display: grid; position: absolute; inse
 .hud-capture svg { width: 34px; height: 34px; }
 .hud-capture.busy { animation: pulse .6s infinite; }
 .hud button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
-body.immersive .fab, body.immersive .music-fab, body.immersive .trip-fab, body.immersive .tabbar, body.immersive .topbar { visibility: hidden; }
+body.immersive .fab, body.immersive .trip-fab, body.immersive .tabbar, body.immersive .topbar { visibility: hidden; }
 
 /* dashcam bulk delete */
 .dc-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }

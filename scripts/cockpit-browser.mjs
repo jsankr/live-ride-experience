@@ -440,6 +440,27 @@ try {
   // servers): it ends after every phrase like iOS does, so the auto-restart is exercised too.
   const voiceCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', permissions: ['camera', 'geolocation'], geolocation: { latitude: 12.97, longitude: 77.59 } });
   await voiceCtx.addInitScript(() => {
+    localStorage.setItem('ridelens.settings', JSON.stringify({
+      ytLink: 'https://music.youtube.com/playlist?list=PLtestRideLensPlaylist',
+    }));
+    window.__musicActions = [];
+    window.YT = { Player: class {
+      constructor(_id, { events }) {
+        this.events = events;
+        queueMicrotask(() => events.onReady());
+      }
+      getVideoData() { return { title: 'Test track' }; }
+      playVideo() {
+        window.__musicActions.push('play');
+        this.events.onStateChange({ data: 1 });
+      }
+      pauseVideo() {
+        window.__musicActions.push('pause');
+        this.events.onStateChange({ data: 2 });
+      }
+      previousVideo() { window.__musicActions.push('previous'); }
+      nextVideo() { window.__musicActions.push('next'); }
+    }};
     window.__sr = { starts: 0, active: null };
     class FakeSR { start() { window.__sr.starts++; window.__sr.active = this; setTimeout(() => this.onstart?.(), 10); } abort() { setTimeout(() => this.onend?.(), 5); } stop() { this.abort(); } }
     window.webkitSpeechRecognition = FakeSR; window.SpeechRecognition = FakeSR;
@@ -461,6 +482,8 @@ try {
   };
   await say('RideLens start ride', () => document.getElementById('recLabel').textContent === 'Stop');
   await say('RideLens camera', () => document.querySelector('#view-wrongside.active'));
+  const youtubeControls = voicePage.getByRole('group', { name: 'Music controls', exact: true });
+  await youtubeControls.waitFor();
   const music = voicePage.getByRole('group', { name: 'Camera music controls' });
   assert.equal(await music.isVisible(), false, 'no HUD controls until an audio file is selected');
   await voicePage.locator('#cameraMusicFile').setInputFiles({
@@ -486,8 +509,22 @@ try {
         && box.right <= innerWidth && box.bottom <= bottom.top && box.top >= stats.bottom
         && box.top > innerHeight / 2 && getComputedStyle(el).pointerEvents === 'none';
     }), true, `unobtrusive HUD at ${width}×${height}`);
+    assert.equal(await youtubeControls.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const local = document.getElementById('cameraMusic').getBoundingClientRect();
+      const bottom = document.querySelector('.hud-bottom').getBoundingClientRect();
+      return !!el.closest('#camBox') && box.width > 0 && box.height > 0
+        && box.left >= 0 && box.right <= innerWidth && box.top >= local.bottom
+        && box.bottom <= bottom.top;
+    }), true, `YouTube controls fit inside the HUD at ${width}×${height}`);
   }
   if (screenshots) await voicePage.screenshot({ path: join(screenshots, 'camera-music-hud.png') });
+  await youtubeControls.getByRole('button', { name: 'Play', exact: true }).click();
+  await voicePage.waitForFunction(() => document.getElementById('mfPlay').classList.contains('on'));
+  await youtubeControls.getByRole('button', { name: 'Next song' }).click();
+  await youtubeControls.getByRole('button', { name: 'Previous song' }).click();
+  await youtubeControls.getByRole('button', { name: 'Pause', exact: true }).click();
+  assert.deepEqual(await voicePage.evaluate(() => window.__musicActions.slice(-4)), ['play', 'next', 'previous', 'pause']);
   await say('RideLens play music', () => !document.getElementById('cameraMusicAudio').paused);
   await say('volume down', () => document.getElementById('hudHeard').textContent === 'Music volume 90%');
   await say('volume down', () => document.getElementById('hudHeard').textContent === 'Music volume 80%');
