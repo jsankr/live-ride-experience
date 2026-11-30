@@ -241,7 +241,10 @@ try {
   assert.deepEqual([...(await readFile(await jpg.path())).subarray(0, 3)], [0xff, 0xd8, 0xff], 'a real JPEG');
   const [html] = await Promise.all([page.waitForEvent('download'), done.getByRole('button', { name: 'Save HTML report' }).click()]);
   const doc = await readFile(await html.path(), 'utf8');
-  assert.match(doc, /<h1>Ride report<\/h1>/); assert.doesNotMatch(doc, /undefined|NaN/);
+  assert.match(doc, /<h1>RideLens · Ride report analysis<\/h1>/);
+  for (const heading of ['Event overview', 'Severity distribution', 'Road condition analysis', 'Risk &amp; activity insights', 'Peak event minutes']) assert.ok(doc.includes(heading), `Missing infographic section: ${heading}`);
+  assert.match(doc, /class="donut"/);
+  assert.doesNotMatch(doc, /undefined|NaN/);
   if (screenshots) await page.screenshot({ path: join(screenshots, 'ride-done.png') });
   await done.getByRole('button', { name: 'Close' }).click();
   await page.locator('#rideDoneDialog[open]').waitFor({ state: 'detached' }).catch(() => {});

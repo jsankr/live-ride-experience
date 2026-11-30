@@ -142,7 +142,9 @@ main{max-width:920px;margin:0 auto;display:grid;gap:16px}h1{font-size:1.6rem;mar
 .note{border-left:4px solid var(--warn);background:var(--card);padding:8px 12px;border-radius:6px;margin:0}
 table{width:100%;border-collapse:collapse;font-size:.88rem}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 .wrap{overflow-x:auto}a{color:inherit}svg{width:100%;height:auto;display:block}footer{font-size:.8rem;color:var(--muted)}
-@media print{body{background:#fff}section{break-inside:avoid}}`;
+@media print{section{break-inside:avoid}}
+:root{--bg:#090f21;--fg:#eef4ff;--muted:#a9b8d3;--line:#344564;--card:#15213b;--accent:#70d9ff;--warn:#ffd078;--bad:#ff718f}body{background:radial-gradient(ellipse at top,#26365b 0,transparent 55%),#090f21;color:var(--fg)}main{max-width:1400px;grid-template-columns:repeat(2,minmax(0,1fr))}header,main>section:first-of-type,main>section:last-of-type,main>footer,main>.note{grid-column:1/-1}section{background:linear-gradient(145deg,#202e49,#10192e);box-shadow:0 12px 30px #0004;border-radius:20px}header{padding:20px 4px}h1{font-size:clamp(24px,4vw,40px)}.stat{background:linear-gradient(135deg,#35486988,#14213a);border-radius:14px}.stat b{color:#91defb}.eventbar{display:grid;grid-template-columns:minmax(110px,1fr) 2fr 38px;gap:8px;align-items:center;margin:10px 0}.eventbar i{display:block;height:10px;border-radius:9px;background:linear-gradient(90deg,#7768ef,#69d8ff)}.eventbar span:last-child{text-align:right}.note{color:#ffe0a2}.donut{width:128px;height:128px;border-radius:50%;display:grid;place-items:center;margin:0 auto 15px}.donut b{width:92px;height:92px;border-radius:50%;background:#14213a;display:grid;place-items:center;font-size:26px}@media(max-width:720px){main{grid-template-columns:1fr}}@media print{body{background:#090f21;print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+`;
 
 const COLOR = { pothole: '#c62828', bump: '#b26a00', rough: '#8a5a00', brake: '#6a3fb5', accel: '#2b6cb0', crash: '#000', fall: '#000' };
 
@@ -186,10 +188,27 @@ function detailOf(e) {
   return `${e.p2pG != null ? `${e.p2pG} g` : ''}${e.speedKmh != null ? ` at ${Math.round(e.speedKmh)} km/h` : ''}`;
 }
 
+function infographic(d) {
+  const events = d.hazards, c = d.counts;
+  const types = [['Potholes',c.potholes],['Speed breakers',c.breakers],['Small bumps',c.smallBumps],['Rough stretches',c.rough],['Hard brakes',c.hardBrakes],['Hard acceleration',c.hardAccels],['Crash / fall alerts',c.crashes+c.falls]];
+  const bars = (pairs) => {const max=Math.max(1,...pairs.map(p=>p[1]));return pairs.map(([label,n])=>'<div class="eventbar"><span>'+esc(label)+'</span><i style="width:'+100*n/max+'%"></i><span>'+n+'</span></div>').join('');};
+  const sev = ['critical','severe','serious','moderate','warning','minor','unspecified'].map(k=>[k,events.filter(e=>(['critical','severe','serious','moderate','warning','minor'].includes(e.severity)?e.severity:'unspecified')===k).length]);
+  const minutes = new Map(); for(const e of events){if(Number.isFinite(e.t)){const k=Math.floor(e.t/60000)*60000;minutes.set(k,(minutes.get(k)||0)+1);}}
+  const hot=[...minutes].sort((a,b)=>b[1]-a[1]||a[0]-b[0]).slice(0,5).map(([t,n])=>[fmtT(t),n]);
+  const rough=events.filter(e=>e.type==='rough'&&Number.isFinite(e.lengthM)), impacts=events.filter(e=>e.type==='pothole'&&Number.isFinite(e.p2pG));
+  const brake=events.filter(e=>e.type==='brake'&&Number.isFinite(e.peakG)), accel=events.filter(e=>e.type==='accel'&&Number.isFinite(e.peakG));
+  const mean=(arr,key)=>arr.length?num(arr.reduce((a,e)=>a+e[key],0)/arr.length,2)+' g':'—';
+  let cursor=0; const colors=['#ff718f','#fbb768','#e3dc79','#fa9b62','#9a84ff','#64c7ff','#f476c7']; const stops=types.map((p,i)=>{const a=cursor;cursor+=events.length?p[1]/events.length*100:0;return colors[i]+' '+a+'% '+cursor+'%';}).join(',');
+  return '<section><h2>Event overview</h2><div class="donut" style="background:'+(events.length?'conic-gradient('+stops+')':'#344564')+'"><b>'+events.length+'</b></div>'+bars(types)+'</section>'+
+  '<section><h2>Severity distribution</h2>'+bars(sev)+'</section>'+
+  '<section><h2>Road condition analysis</h2><div class="grid">'+stat('Potholes / km',d.km>0?num(c.potholes/d.km,2):'—')+stat('Logged rough length (may overlap)',rough.length?num(rough.reduce((a,e)=>a+e.lengthM,0))+' m':'—')+stat('Peak detected pothole',impacts.length?num(Math.max(...impacts.map(e=>e.p2pG)),2)+' g':'—')+stat('Average pothole impact',mean(impacts,'p2pG'))+'</div></section>'+
+  '<section><h2>Risk &amp; activity insights</h2><div class="grid">'+stat('Mean braking',mean(brake,'peakG'))+stat('Mean acceleration',mean(accel,'peakG'))+stat('Unconfirmed crash / fall alerts',c.crashes+c.falls)+'</div><h3>Peak event minutes</h3>'+(hot.length?bars(hot):'<p>No events recorded.</p>')+'<p class="muted">Sensor events are estimates, not verified road defects or accidents. A score is not a definitive safety assessment.</p></section>';
+}
+
 export function detailReportHtml(d) {
   const c = d.counts, sc = d.score, en = d.engine;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RideLens ride report ${esc(fmtDT(d.startT))}</title><style>${CSS}</style></head><body><main>
-<header><h1>Ride report</h1><div class="muted">${esc(fmtDT(d.startT))} → ${esc(fmtT(d.endT))}</div></header>
+<header><h1>RideLens · Ride report analysis</h1><div class="muted">${esc(fmtDT(d.startT))} → ${esc(fmtT(d.endT))}</div></header>
 <section><h2>Summary</h2><div class="grid">
 ${stat('Distance recorded', `${d.km.toFixed(1)} km`)}${stat('Time', fmtDur(d.wallMs))}${stat('Moving time', d.movingMs != null ? fmtDur(d.movingMs) : '—')}
 ${stat('Average speed', d.avgKmh != null ? `${Math.round(d.avgKmh)} km/h` : '—')}${stat('Top speed', d.maxKmh != null ? `${Math.round(d.maxKmh)} km/h` : '—')}
@@ -197,6 +216,7 @@ ${stat('Ride score', sc ? `${sc.overall}/100` : '—')}${stat('Climb / descent',
 </div>
 <p style="margin:12px 0 4px">Recorded ${fmtDur(d.recordedMs)} of ${fmtDur(d.wallMs)} (${d.coveragePct}%)</p><div class="bar" role="img" aria-label="${d.coveragePct}% of the ride recorded"><i style="width:${d.coveragePct}%"></i></div></section>
 ${d.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('')}
+${infographic(d)}
 <section><h2>Route</h2>${routeSvg(d)}</section>
 <section><h2>Speed</h2>${chartSvg(d.speed, 'v', 'km/h', 'Speed')}</section>
 <section><h2>Elevation</h2>${chartSvg(d.elev, 'alt', 'm', 'Elevation')}</section>
