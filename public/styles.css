@@ -425,7 +425,30 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; border
 .findings dd { margin: 0; overflow-wrap: anywhere; }
 
 /* ---------- full-screen camera with transparent heads-up display ---------- */
-.cam .hud { display: none; }
+body:not(.immersive) .cam .hud,
+body:not(.immersive) .hud-lower { display: contents; }
+body:not(.immersive) .hud > :not(.hud-lower),
+body:not(.immersive) .hud-stats { display: none !important; }
+body:not(.immersive) .camera-music { position: absolute; left: 8px; bottom: 8px; }
+.hud-lower { grid-row: 4; display: grid; justify-items: start; gap: 6px; }
+.camera-music {
+  display: inline-flex; align-items: center; border-radius: 999px; pointer-events: none;
+  background: rgb(12 16 20 / 91%); border: 1px solid rgb(255 255 255 / 28%);
+}
+@supports (backdrop-filter: blur(6px)) {
+  .camera-music { background: rgb(12 16 20 / 66%); backdrop-filter: blur(6px); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .camera-music { background: #151b20; backdrop-filter: none; }
+}
+.camera-music button {
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+  border-radius: 50%; background: transparent; color: white; pointer-events: auto;
+}
+.camera-music button svg { width: 18px; height: 18px; }
+.camera-music button:focus-visible { outline: 2px solid white; outline-offset: -4px; }
+.camera-music button:disabled { opacity: .45; }
+
 body.immersive { overflow: hidden; }
 body.immersive .cam { position: fixed; inset: 0; z-index: 60; border-radius: 0; aspect-ratio: auto; width: 100vw; height: 100vh; height: 100dvh; }
 body.immersive .cam video, body.immersive .cam .cam-overlay { object-fit: cover; }
@@ -443,7 +466,7 @@ body.immersive .cam .hud:not([hidden]) { display: grid; position: absolute; inse
 .hud-speed { justify-self: start; display: flex; align-items: baseline; gap: 6px; padding: 2px 12px; border-radius: 14px; background: rgba(0, 0, 0, .3); }
 .hud-speed b { font: 800 56px/1 var(--font-display, system-ui); }
 .hud-speed small { font-size: 14px; opacity: .85; }
-.hud-stats { grid-row: 4; display: flex; flex-wrap: wrap; gap: 6px; }
+.hud-stats { display: flex; flex-wrap: wrap; gap: 6px; }
 .hud-stats > span { display: grid; justify-items: center; min-width: 64px; padding: 6px 10px; border-radius: 12px; background: rgba(0, 0, 0, .34); font-size: 11px; opacity: .95; }
 .hud-stats b { font-size: 20px; line-height: 1.1; }
 .hud-alert { grid-row: 3; align-self: start; justify-self: center; max-width: min(92vw, 520px); padding: 10px 14px; border-radius: 14px; background: rgba(200, 30, 30, .78); font-weight: 600; font-size: 15px; text-align: center; }
