@@ -38,3 +38,17 @@ test('a spoken destination loses the "take me to" around it', () => {
   assert.equal(placeFromSpeech('please go to Anna Nagar'), 'Anna Nagar');
   assert.equal(placeFromSpeech('Besant Nagar beach'), 'Besant Nagar beach');
 });
+
+test('camera music accepts explicit voice controls and respects the wake-word setting', () => {
+  const commands = {
+    'play music': 'play', 'pause music': 'pause', 'stop music': 'stop', rewind: 'back',
+    'fast forward': 'forward', 'volume up': 'louder', 'volume down': 'quieter',
+  };
+  for (const [phrase, action] of Object.entries(commands)) {
+    assert.equal(parseCommand(phrase), `music:${action}`);
+    assert.equal(parseCommand(phrase, { requireWake: true }), null);
+    assert.equal(parseCommand(`RideLens, ${phrase}`, { requireWake: true }), `music:${action}`);
+  }
+  assert.equal(parseCommand('we should play music later'), null);
+  assert.equal(parseCommand('go to music'), 'place:music');
+});

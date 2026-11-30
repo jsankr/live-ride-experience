@@ -15,9 +15,9 @@ const server = spawn(process.execPath, ['--input-type=module', '-e', "import { c
 let browser;
 
 // A short changing tone supplies deterministic test input to Chromium's fake microphone.
-function microphoneFixture() {
+function microphoneFixture(seconds = 4) {
   const rate = 16000;
-  const length = rate * 4;
+  const length = rate * seconds;
   const wave = Buffer.alloc(44 + length * 2);
   wave.write('RIFF', 0); wave.writeUInt32LE(wave.length - 8, 4);
   wave.write('WAVEfmt ', 8); wave.writeUInt32LE(16, 16);
@@ -412,9 +412,49 @@ try {
   await voicePage.waitForFunction(() => !!window.__voice && window.__RIDELENS_APP_BUILD);
   await voicePage.mouse.click(200, 300); // first tap: microphone (and motion access) may start
   await voicePage.waitForFunction(() => window.__sr.starts > 0, null, { timeout: 10000 });
-  const say = async (text, check) => { await voicePage.evaluate((t) => window.__say(t), text); await voicePage.waitForFunction(check, null, { timeout: 8000 }); };
+  const say = async (text, check) => {
+    const starts = await voicePage.evaluate(() => window.__sr.starts);
+    await voicePage.evaluate((t) => window.__say(t), text);
+    await voicePage.waitForFunction(check, null, { timeout: 8000 });
+    await voicePage.waitForFunction((previous) => window.__sr.starts > previous, starts);
+  };
   await say('RideLens start ride', () => document.getElementById('recLabel').textContent === 'Stop');
+  await say('RideLens camera', () => document.querySelector('#view-wrongside.active'));
+  const music = voicePage.getByRole('group', { name: 'Camera music controls' });
+  assert.equal(await music.isVisible(), false, 'no HUD controls until an audio file is selected');
+  await voicePage.locator('#cameraMusicFile').setInputFiles({
+    name: 'track.wav', mimeType: 'audio/wav', buffer: microphoneFixture(30),
+  });
+  const forward = music.getByRole('button', { name: 'Fast forward 10 seconds' });
+  await forward.click();
+  const audio = voicePage.locator('#cameraMusicAudio');
+  assert.equal(await audio.evaluate((el) => el.currentTime), 10);
+  await music.getByRole('button', { name: 'Rewind 10 seconds' }).click();
+  assert.equal(await audio.evaluate((el) => el.currentTime), 0);
+  await music.getByRole('button', { name: 'Play music' }).click();
+  await music.getByRole('button', { name: 'Pause music' }).click();
+  assert.equal(await audio.evaluate((el) => el.paused), true);
   await say('RideLens start camera', () => document.body.classList.contains('immersive') && document.getElementById('hudVoiceText').textContent === 'Listening');
+  for (const [width, height] of [[320, 568], [390, 844], [844, 390], [1440, 900]]) {
+    await voicePage.setViewportSize({ width, height });
+    assert.equal(await music.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const stats = document.querySelector('.hud-stats').getBoundingClientRect();
+      const bottom = document.querySelector('.hud-bottom').getBoundingClientRect();
+      return box.width <= 140 && box.height <= 46 && box.left >= 0
+        && box.right <= innerWidth && box.bottom <= bottom.top && box.top >= stats.bottom
+        && box.top > innerHeight / 2 && getComputedStyle(el).pointerEvents === 'none';
+    }), true, `unobtrusive HUD at ${width}×${height}`);
+  }
+  if (screenshots) await voicePage.screenshot({ path: join(screenshots, 'camera-music-hud.png') });
+  await say('RideLens play music', () => !document.getElementById('cameraMusicAudio').paused);
+  await say('volume down', () => document.getElementById('hudHeard').textContent === 'Music volume 90%');
+  await say('volume down', () => document.getElementById('hudHeard').textContent === 'Music volume 80%');
+  await say('volume up', () => document.getElementById('hudHeard').textContent === 'Music volume 90%');
+  await say('pause music', () => document.getElementById('cameraMusicAudio').paused);
+  await say('fast forward', () => document.getElementById('cameraMusicAudio').currentTime >= 10);
+  await say('rewind', () => document.getElementById('cameraMusicAudio').currentTime < 2);
+  await say('stop music', () => document.getElementById('cameraMusicAudio').currentTime === 0);
   await say('RideLens history', () => document.querySelector('#view-history.active') && !document.body.classList.contains('immersive'));
   await say('stop the ride', () => document.getElementById('recLabel').textContent !== 'Stop');
   assert.ok(await voicePage.evaluate(() => window.__sr.starts >= 5), 'listener restarted itself after each phrase');
@@ -431,7 +471,7 @@ try {
   await offlinePage.getByRole('heading', { name: 'Ride dashboard' }).waitFor();
   await offlinePage.getByRole('navigation', { name: 'RideLens' }).getByRole('button', { name: 'Setup' }).click();
   await offlinePage.getByRole('heading', { name: 'OBD-II adapter' }).waitFor();
-  console.log('Cockpit browser checks passed, including seven viewports, air quality, evidence capture and offline reload.');
+  console.log('Cockpit browser checks passed, including seven viewports, air quality, evidence capture, camera music and offline reload.');
 } finally {
   await browser?.close();
   if (server.exitCode == null && !server.killed) { server.kill(); await once(server, 'exit'); }

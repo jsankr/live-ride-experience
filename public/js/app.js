@@ -109,6 +109,7 @@ function show(view) {
   // Full-screen camera hides the tab bar and top bar and covers the window: it only makes
   // sense on the camera screen, so going anywhere else leaves it first.
   if (immersive && view !== 'wrongside') setImmersive(false);
+  if (currentView === 'wrongside' && view !== 'wrongside') $('cameraMusicAudio').pause();
   currentView = view;
   const tq = document.getElementById('tripQuick'); if (tq) tq.hidden = view !== 'live'; // trip pill only on Live
   refreshMusicFab();
@@ -1068,7 +1069,6 @@ $('camToggle').addEventListener('click', async () => {
 function setImmersive(on) {
   immersive = on;
   document.body.classList.toggle('immersive', on);
-  $('hud').hidden = !on;
   clearInterval(hudTimer);
   if (on) {
     try { $('camBox').requestFullscreen?.({ navigationUI: 'hide' })?.catch?.(() => {}); } catch { /* iPhone: no element full screen; the fixed full-window layout is used */ }
@@ -1153,6 +1153,10 @@ async function runVoice(cmd) {
       $('tripQuery').value = want; $('tripQuery').dispatchEvent(new Event('input'));
       toast(`Pick "${want}" from the list`, 3000);
     }
+    return;
+  }
+  if (cmd?.startsWith('music:')) {
+    if (currentView === 'wrongside') cameraMusicFeedback(await controlCameraMusic(cmd.slice(6)));
     return;
   }
   if (VIEW_OF[cmd]) {
@@ -1984,6 +1988,97 @@ $('tripStart').addEventListener('click', () => {
   if (trip && trip.state.dest.lat === tripPick.lat && trip.state.dest.lon === tripPick.lon) { trip.state.targetT = targetT; renderTrip(); return; }
   startTrip(tripPick, targetT);
 });
+
+// ---------------- local camera music ----------------
+const cameraAudio = $('cameraMusicAudio');
+let cameraAudioUrl, cameraAudioContext, cameraGain;
+const cameraMusicPlay = $('cameraMusicPlay');
+
+function cameraMusicFeedback(message) {
+  if (!immersive) { toast(message, 2000); return; }
+  const heard = $('hudHeard');
+  heard.textContent = message;
+  heard.hidden = false;
+  clearTimeout(heardTimer);
+  heardTimer = setTimeout(() => { heard.hidden = true; }, 2000);
+}
+
+function renderCameraMusic() {
+  const playing = !cameraAudio.paused && !cameraAudio.ended;
+  cameraMusicPlay.setAttribute('aria-label', playing ? 'Pause music' : 'Play music');
+  cameraMusicPlay.children[0].hidden = playing;
+  cameraMusicPlay.children[1].hidden = !playing;
+  $('cameraMusicBack').disabled = $('cameraMusicForward').disabled = !Number.isFinite(cameraAudio.duration);
+}
+
+async function controlCameraMusic(action) {
+  if (!cameraAudioUrl) return 'Choose an audio file on the Camera page';
+  try {
+    switch (action) {
+      case 'play': {
+        yt?.pause();
+        // iOS relies on Web Audio gain for in-app volume control.
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (AudioContext && !cameraAudioContext) {
+          cameraAudioContext = new AudioContext();
+          cameraGain = cameraAudioContext.createGain();
+          cameraGain.gain.value = cameraAudio.volume;
+          cameraAudio.volume = 1;
+          cameraAudioContext.createMediaElementSource(cameraAudio).connect(cameraGain);
+          cameraGain.connect(cameraAudioContext.destination);
+        }
+        await Promise.all([cameraAudioContext?.resume(), cameraAudio.play()]);
+        return 'Playing music';
+      }
+      case 'pause':
+        cameraAudio.pause();
+        return 'Music paused';
+      case 'stop':
+        cameraAudio.pause();
+        cameraAudio.currentTime = 0;
+        return 'Music stopped';
+      case 'back':
+      case 'forward':
+        if (!Number.isFinite(cameraAudio.duration)) return 'Track is loading';
+        cameraAudio.currentTime = Math.max(0, Math.min(cameraAudio.duration,
+          cameraAudio.currentTime + (action === 'back' ? -10 : 10)));
+        return action === 'back' ? 'Rewound 10 seconds' : 'Skipped forward 10 seconds';
+      case 'louder':
+      case 'quieter': {
+        const volume = cameraGain?.gain ?? cameraAudio;
+        const key = cameraGain ? 'value' : 'volume';
+        const level = Math.max(0, Math.min(1, volume[key] + (action === 'louder' ? .1 : -.1)));
+        volume[key] = level;
+        return `Music volume ${Math.round(level * 100)}%`;
+      }
+    }
+  } catch (error) {
+    if (error.name === 'NotAllowedError') return 'Tap Play on the camera HUD to allow audio';
+    if (error.name === 'AbortError') return 'Music paused';
+    return 'Could not play this audio file';
+  }
+}
+
+$('cameraMusicFile').addEventListener('change', (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  cameraAudio.pause();
+  if (cameraAudioUrl) URL.revokeObjectURL(cameraAudioUrl);
+  cameraAudioUrl = URL.createObjectURL(file);
+  cameraAudio.src = cameraAudioUrl;
+  $('cameraMusic').hidden = false;
+  renderCameraMusic();
+});
+for (const event of ['play', 'pause', 'ended', 'emptied', 'durationchange']) {
+  cameraAudio.addEventListener(event, renderCameraMusic);
+}
+cameraAudio.addEventListener('error', () => cameraMusicFeedback('Could not load this audio file'));
+cameraMusicPlay.addEventListener('click', async () => {
+  const result = await controlCameraMusic(cameraAudio.paused ? 'play' : 'pause');
+  if (cameraAudio.paused && /^(Tap Play|Could not)/.test(result)) cameraMusicFeedback(result);
+});
+$('cameraMusicBack').addEventListener('click', () => controlCameraMusic('back'));
+$('cameraMusicForward').addEventListener('click', () => controlCameraMusic('forward'));
 
 // ---------------- YouTube Music player ----------------
 // Four buttons: previous, play, pause, next. The playlist link is set once (saved), after

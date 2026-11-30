@@ -252,6 +252,12 @@ Besides place search, the Trip dialog accepts:
 - Google Maps and Waze links;
 - **what3words** addresses, which need your what3words API key.
 
+## Camera music HUD
+
+Choose an audio file on the Camera page before starting full screen. The file stays on your device and is available until you reload or choose a different track. The small overlay plays, pauses, and skips 10 seconds in either direction.
+
+With voice commands enabled and microphone access granted, say “play music”, “pause music”, “stop music”, “rewind”, “fast forward”, “volume up” or “volume down”. Stop resets the track to the beginning. If the browser requires a playback gesture, tap Play once before riding.
+
 ## Music while riding (YouTube Music)
 Four buttons: **previous · play · pause · next**. They're on the Music card, and float at the bottom of the Live screen, so you don't need to scroll.
 - **Set up once:** under the buttons, paste a YouTube Music playlist, album or song link (Share → Copy link) and tap **Save**. After that, ▶ alone starts it.

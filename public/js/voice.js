@@ -20,6 +20,16 @@ const COMMANDS = [
   ['view:live', /\b(live|dashboard|cockpit|speed)\b/], // not "home": that is usually a saved place
 ];
 
+const MUSIC_COMMANDS = [
+  ['play', /^(?:play|resume|start) (?:the )?music$/],
+  ['pause', /^pause (?:the )?music$/],
+  ['stop', /^stop (?:the )?music$/],
+  ['back', /^(?:rewind|skip back)(?: (?:the )?(?:music|track))?$/],
+  ['forward', /^(?:fast forward|skip forward|forward)(?: (?:the )?(?:music|track))?$/],
+  ['louder', /^(?:volume up|turn (?:the )?(?:music|volume) up)$/],
+  ['quieter', /^(?:volume down|turn (?:the )?(?:music|volume) down)$/],
+];
+
 // Optional wake word: with requireWake, only phrases containing "ride lens"/"ridelens" count,
 // so talk with a pillion or a phone call doesn't switch screens.
 export function parseCommand(transcript, { requireWake = false } = {}) {
@@ -27,6 +37,8 @@ export function parseCommand(transcript, { requireWake = false } = {}) {
   if (!t) return null;
   const wake = /\b(ride ?lens|ride lands|right lens)\b/;
   if (requireWake) { if (!wake.test(t)) return null; t = t.replace(wake, ' ').trim(); }
+  const music = MUSIC_COMMANDS.find(([, re]) => re.test(t.replace(wake, '').trim()));
+  if (music) return `music:${music[0]}`;
   // "go to office", "take me to MG Road": a trip to a saved or recent destination by name
   const dest = t.match(/\b(?:go|take me|navigate|ride|trip|head|drive) to (?:the |my )?([a-z0-9][a-z0-9 ]*)$/);
   if (dest) {
@@ -56,7 +68,7 @@ export function startVoice({ onCommand, onState, onHeard, requireWake = false, l
         for (const alt of e.results[i]) {
           const cmd = parseCommand(alt.transcript, { requireWake });
           if (!cmd) continue;
-          if (cmd === last.cmd && Date.now() - last.t < 2500) break; // same phrase reported twice
+          if (cmd === last.cmd && !cmd.startsWith('music:') && Date.now() - last.t < 2500) break; // same phrase reported twice
           last = { cmd, t: Date.now() };
           matched = true;
           onCommand(cmd, alt.transcript);

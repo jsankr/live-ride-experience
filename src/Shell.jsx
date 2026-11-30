@@ -146,7 +146,7 @@ export function Shell() {
           <div className="card-head"><h3>Evidence camera</h3><span className="actions"><button className="ghost" id="camFull">Full screen</button><button className="ghost" id="camToggle">Start camera</button></span></div>
           <div className="cam" id="camBox"><video id="camVideo" playsInline muted></video><canvas id="camOverlay" className="cam-overlay" aria-hidden="true"></canvas><div className="cam-off" id="camOff">Camera off. Start it before you ride and point the phone at the road ahead. RideLens then watches on its own: no tapping while riding.</div>
             {/* Full-screen heads-up display: everything is drawn over the live picture. */}
-            <div className="hud" id="hud" hidden>
+            <div className="hud" id="hud">
               <div className="hud-top">
                 <span className="hud-pill" id="hudRec"><i></i><span id="hudRecText">Dashcam off</span></span>
                 <span className="hud-pill" id="hudWatch">Watching left</span>
@@ -158,11 +158,21 @@ export function Shell() {
                 {/* weather: sky picture, °C and trend, India AQI, rain and visibility (rain animates only here) */}
                 <div className="hud-wx" id="hudWx" role="img" hidden></div>
               </div>
-              <div className="hud-stats">
-                <span><b id="hudWs">0</b>captures</span>
-                <span><b id="hudPot">0</b>potholes</span>
-                <span><b id="hudBump">0</b>breakers</span>
-                <span><b id="hudDist">0.0</b><span id="hudDistUnit">km</span></span>
+              <div className="hud-lower">
+                <div className="hud-stats">
+                  <span><b id="hudWs">0</b>captures</span>
+                  <span><b id="hudPot">0</b>potholes</span>
+                  <span><b id="hudBump">0</b>breakers</span>
+                  <span><b id="hudDist">0.0</b><span id="hudDistUnit">km</span></span>
+                </div>
+                <div className="camera-music" id="cameraMusic" role="group" aria-label="Camera music controls" hidden>
+                  <button type="button" id="cameraMusicBack" aria-label="Rewind 10 seconds" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v14l-8-7v7l-8-7 8-7v7z" fill="currentColor" /></svg></button>
+                  <button type="button" id="cameraMusicPlay" aria-label="Play music">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15L19.5 12z" fill="currentColor" /></svg>
+                    <svg viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z" fill="currentColor" /></svg>
+                  </button>
+                  <button type="button" id="cameraMusicForward" aria-label="Fast forward 10 seconds" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v14l8-7v7l8-7-8-7v7z" fill="currentColor" /></svg></button>
+                </div>
               </div>
               <div className="hud-alert" id="hudAlert" hidden></div>
               {/* Waze-style navigation, top right over the sky: next turn, small heading-up map, ETA, traffic */}
@@ -191,6 +201,8 @@ export function Shell() {
               </div>
             </div>
           </div>
+          <label className="fine">Music for this camera session <input id="cameraMusicFile" type="file" accept="audio/*" /></label>
+          <audio id="cameraMusicAudio" preload="metadata" hidden />
           <label className="check auto-row"><input type="checkbox" id="autoWatch" defaultChecked /> <span><b>Hands-free: auto-detect wrong-side vehicles</b><br /><span className="muted" id="autoStatus">Starts with the camera.</span></span></label>
           <p className="fine">When a vehicle comes toward you in your lane, RideLens saves a photo burst (including the 4 s before), then reads the vehicle type, colour, rider and number plate by itself. Detections are estimates from the camera image. Review them before sharing. The camera only works while RideLens is on screen.</p>
           <button className="capture" id="captureBtn" disabled>Capture now (when parked)</button>
@@ -316,7 +328,7 @@ export function Shell() {
           <label>Traffic drives on the <select id="keepSide"><option value="left">left (India, UK, Australia…)</option><option value="right">right (USA, Europe…)</option></select></label>
           <label className="check"><input type="checkbox" id="compact" defaultChecked /> <span><b>Compact storage (recommended)</b>: after each ride keep only the reports, wrong-side snapshots and locked incident clips. Plain dashcam video of the ride and extra burst photos are deleted.</span></label>
           <label className="check"><input type="checkbox" id="discreet" defaultChecked /> <span><b>Discreet camera screen</b>: on the full-screen camera, show only camera-style focus brackets and neutral words ("captures", "saved"), so people nearby can't tell what is being recorded.</span></label>
-          <label className="check"><input type="checkbox" id="voiceOn" /> <span><b>Voice commands</b>: say "camera", "live", "report", "history", "setup", "start ride", "stop ride", "full screen", "exit full screen", "dashcam on/off", or "go to office" for a saved destination. On iPhone, Dictation must be on (Settings → General → Keyboard). Wind noise at speed makes recognition unreliable: a helmet headset microphone helps.</span></label>
+          <label className="check"><input type="checkbox" id="voiceOn" /> <span><b>Voice commands</b>: say "camera", "live", "report", "history", "setup", "start ride", "stop ride", "full screen", "exit full screen", "dashcam on/off", or "go to office" for a saved destination. For camera music, say “play music”, “pause music”, “stop music”, “rewind”, “fast forward”, “volume up” or “volume down”. On iPhone, Dictation must be on (Settings → General → Keyboard). Wind noise at speed makes recognition unreliable: a helmet headset microphone helps.</span></label>
           <label className="check"><input type="checkbox" id="voiceWake" /> <span>Only react when I start with "RideLens…" (e.g. "RideLens report"), so talking to a pillion doesn't switch screens</span></label>
           <p className="fine" id="voiceMsg"></p>
           <label className="check"><input type="checkbox" id="camFullSet" defaultChecked /> <span>Open the camera full screen when it starts</span></label>
