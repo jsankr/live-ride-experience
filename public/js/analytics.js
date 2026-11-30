@@ -445,7 +445,7 @@ export function createAnalyzer(options = {}) {
     // the rear wheel's hit on a bump is a compression too (a random jolt is either sign)
     const rearK = (rear.length ? Math.max(...rear.map((x) => x.v)) : 0) / Math.max(maxV, 1e-6);
     let kind = null;
-    if (dip) kind = climbed ? (quiet && slowFor && nowKmh <= cfg.bumpMaxKmh ? 'bump' : null) : 'pothole';
+    if (dip) kind = slowFor && climbed && nowKmh <= cfg.bumpMaxKmh && quiet ? 'bump' : climbed && climb >= 2.5 * Math.max(cfg.bumpClimbG * G, bg) ? null : 'pothole';
     // (after recent jolts the old, stricter 80 ms: random jolts there are 30-60 ms long)
     else if (slowFor && dur >= (quiet ? cfg.bumpMinMs : 80)) kind = 'bump';
     // a small hump, raised joint or rumble strip taken without slowing: a clean compression on
