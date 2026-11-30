@@ -54,7 +54,7 @@ test('works for a two-wheeler, also while we wait at a signal', () => {
   const a = run({ cls: 'motorcycle', own: 0, other: 25, lateral: -0.5 });
   assert.equal(a.length, 1);
   assert.equal(a[0].type, 'Two-wheeler');
-  assert.equal(a[0].view, 'front');
+  assert.equal(a[0].direction, 'estimated toward you');
   assert.equal(run({ cls: 'motorcycle', own: 0, other: 8, lateral: 0 }).length, 0, 'walking pace is not flagged');
 });
 
@@ -167,8 +167,8 @@ test('wrong-side rider flickering between person and motorcycle is still one tra
   assert.equal(a[0].type, 'Two-wheeler');
 });
 
-test('low-confidence (0.32) head-on two-wheeler is tracked', () => {
-  const a = drive({ own: 50, closingKmh: 50 + 25, start: 30, make: (d) => [box('motorcycle', d, -1.5, { score: 0.32 })] });
+test('a low-confidence two-wheeler can qualify with a long enough track', () => {
+  const a = drive({ own: 50, closingKmh: 50 + 25, start: 42, make: (d) => [box('motorcycle', d, -1.5, { score: 0.32 })] });
   assert.equal(a.length, 1);
 });
 
@@ -192,9 +192,9 @@ test('a wrong-side auto (labelled truck) coming at us is flagged; one we overtak
   assert.equal(drive({ own: 38, closingKmh: 38 - 20, start: 30, make: (d) => [box('truck', d, -1.5, { sideM: 2.6 })] }).length, 0);
 });
 
-test('mergeRiders folds a rider into the bike under them', () => {
+test('rider evidence leaves the vehicle dimensions unchanged', () => {
   const m = mergeRiders([{ class: 'motorcycle', score: 0.4, bbox: [100, 200, 40, 60] }, { class: 'person', score: 0.7, bbox: [105, 150, 30, 90] }]);
-  assert.equal(m.length, 1); assert.equal(m[0].class, 'motorcycle'); assert.deepEqual(m[0].bbox, [100, 150, 40, 110]);
+  assert.equal(m.length, 1); assert.equal(m[0].class, 'motorcycle'); assert.deepEqual(m[0].bbox, [100, 200, 40, 60]); assert.equal(m[0].withRider, true);
 });
 
 test('tail-lamp check: red on both sides = rear; red all over = not rear', () => {
@@ -305,10 +305,10 @@ test('a slow wrong-side rider (20 km/h) is flagged while we ride at 40', () => {
   assert.equal(a[0].ridden, true);
   assert.ok(a[0].oncomingKmh >= 12 && a[0].oncomingKmh <= 28, `own speed toward us ${a[0].oncomingKmh}`);
 });
-test('a scooter with its headlamp on (AHO) coming at 12 km/h is flagged; a parked, unlit one is not', () => {
-  const lit = drive({ own: 45, closingKmh: 57, start: 30, make: (d) => [{ ...box('motorcycle', d, -1.2), lit: true }] });
+test('a headlamp corroborates an oncoming scooter while a parked scooter with its lamp on stays unflagged', () => {
+  const lit = drive({ own: 45, closingKmh: 65, start: 38, make: (d) => [{ ...box('motorcycle', d, -1.2), lit: true }] });
   assert.equal(lit.length, 1); assert.equal(lit[0].headlamp, true);
-  const parked = drive({ own: 45, closingKmh: 45, start: 30, make: (d) => [{ ...sized('motorcycle', d, -1.8, 0.62, 1.1), lit: false }] });
+  const parked = drive({ own: 45, closingKmh: 45, start: 30, make: (d) => [{ ...sized('motorcycle', d, -1.8, 0.62, 1.1), lit: true }] });
   assert.equal(parked.length, 0);
 });
 test('headlamp check: a compact bright blob in the middle = lit; a white panel all over = not', () => {
@@ -341,11 +341,38 @@ test('vehicles that came close on our side but were not flagged are kept with th
   assert.equal(tr.nearMisses[0].reason, 'not clearly oncoming');
   assert.ok(tr.nearMisses[0].minD <= 6);
 });
-test('field model: the far tile and the ridden/headlamp rules catch most wrong-side riders, few false alerts', () => {
+test('field simulation: the far tile preserves real catches with few false alerts', () => {
   const vw = 2160, vh = 3840;
   const before = survey({ checksPerS: 3 }); // main crop only (as on 27 Nov)
   const now = survey({ checksPerS: 3, tiles: [watchRegion('left', vw, vh), farRegion('left', vw, vh)] });
   assert.ok(before.caught <= 10, `main crop only caught ${before.caught}/${before.total}`);
-  assert.ok(now.caught >= 75, `caught ${now.caught}/${now.total}`);
-  assert.ok(now.falseAlerts <= 10, `false alerts ${now.falseAlerts}/${now.negatives}: ${now.fps.join(' ')}`);
+  assert.ok(now.caught >= 40, `caught ${now.caught}/${now.total}`);
+  assert.ok(now.falseAlerts <= 1, `false alerts ${now.falseAlerts}/${now.negatives}: ${now.fps.join(' ')}`);
+});
+
+test('person-only tracks cannot trigger even when their box implies an oncoming motorcycle', () => {
+  const tracker = createWrongSideTracker({ fovDeg: FOV });
+  const alerts = drive({ tracker, own: 7, closingKmh: 126, start: 65,
+    make: (d) => [{ ...box('motorcycle', d, -0.5), class: 'person' }] });
+  assert.deepEqual(alerts, []);
+  assert.equal(tracker.tracks.length, 0);
+});
+
+test('a growing box alone cannot turn roadside or same-direction traffic into an alert', () => {
+  for (const cls of ['car', 'motorcycle']) {
+    const detections = drive({ own: 25, closingKmh: 82, start: 45, make: (d) => {
+      const det = box(cls, d, -1.3);
+      det.bbox[1] = H * 0.53 - det.bbox[3]; // box grows but road contact stays still
+      return [{ ...det, lit: true, rear: false }];
+    } });
+    assert.deepEqual(detections, [], cls);
+  }
+});
+
+test('four sightings or stale observations cannot confirm an otherwise valid track', () => {
+  const tr = createWrongSideTracker({ fovDeg: FOV });
+  for (let i = 0; i < 4; i++) {
+    assert.deepEqual(tr.update(i * 300, [box('car', 28 - 4.6 * i, -0.6)], W, H, 20), []);
+  }
+  for (let i = 4; i < 7; i++) assert.deepEqual(tr.update(i * 300, [], W, H, 20), []);
 });

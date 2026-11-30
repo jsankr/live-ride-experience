@@ -184,3 +184,74 @@ export async function readPlateText(image, box) {
   }
   return reads.sort((a, b) => b.confidence - a.confidence);
 }
+
+// Megvii's official YOLOX-Nano 416 export has raw box offsets and COCO probabilities.
+// The reference preprocessing uses 0–255 BGR pixels with padding at the bottom/right.
+const VEHICLE_INPUT = 416;
+const YOLOX_CLASSES = ['person', 'bicycle', 'car', 'motorcycle', null, 'bus', null, 'truck'];
+const YOLOX_GRID = [8, 16, 32].flatMap((stride) => {
+  const side = VEHICLE_INPUT / stride;
+  return Array.from({ length: side ** 2 }, (_, i) => [i % side, Math.floor(i / side), stride]);
+});
+
+export function decodeVehicleDetections({ data, dims }, width, height, scale, limit, minScore) {
+  const channels = 85;
+  if (dims.length !== 3 || dims[0] !== 1 || dims[1] !== YOLOX_GRID.length || dims[2] !== channels) {
+    throw new Error('Unexpected YOLOX detector output');
+  }
+  const candidates = [];
+  YOLOX_GRID.forEach(([gx, gy, stride], i) => {
+    const offset = i * channels;
+    if (data[offset + 4] < minScore) return;
+    let best = 0;
+    for (let c = 1; c < 80; c++) if (data[offset + 5 + c] > data[offset + 5 + best]) best = c;
+    const label = YOLOX_CLASSES[best], score = data[offset + 4] * data[offset + 5 + best];
+    if (!label || score < minScore) return;
+    const cx = (data[offset] + gx) * stride / scale, cy = (data[offset + 1] + gy) * stride / scale;
+    const w = Math.exp(data[offset + 2]) * stride / scale, h = Math.exp(data[offset + 3]) * stride / scale;
+    const x = Math.max(0, cx - w / 2), y = Math.max(0, cy - h / 2);
+    const right = Math.min(width, cx + w / 2), bottom = Math.min(height, cy + h / 2);
+    if (right > x && bottom > y) candidates.push({ class: label, score, bbox: [x, y, right - x, bottom - y] });
+  });
+  return nmsVehicleBoxes(candidates, limit);
+}
+
+function nmsVehicleBoxes(candidates, limit) {
+  const kept = [];
+  for (const det of candidates.sort((a, b) => b.score - a.score)) {
+    const [x, y, w, h] = det.bbox;
+    const duplicate = kept.some((other) => {
+      if (other.class !== det.class) return false;
+      const [ox, oy, ow, oh] = other.bbox;
+      const inter = Math.max(0, Math.min(x + w, ox + ow) - Math.max(x, ox))
+        * Math.max(0, Math.min(y + h, oy + oh) - Math.max(y, oy));
+      return inter / (w * h + ow * oh - inter) > 0.45;
+    });
+    if (!duplicate) kept.push(det);
+    if (kept.length >= limit) break;
+  }
+  return kept;
+}
+
+export async function loadWatchDetector() {
+  const ort = await loadOrt();
+  const model = await session('watchVehicles', 'yolox-nano-0.1.1rc0.onnx');
+  const size = VEHICLE_INPUT, n = size ** 2;
+  const ctx = canvasOf(size, size).getContext('2d', { willReadFrequently: true });
+  return {
+    async detect(image, limit = 20, minScore = 0.25) {
+      const { width, height } = image;
+      const scale = size / Math.max(width, height);
+      ctx.fillStyle = 'rgb(114,114,114)'; ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(image, 0, 0, Math.floor(width * scale), Math.floor(height * scale));
+      const { data } = ctx.getImageData(0, 0, size, size);
+      const pixels = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        pixels[i] = data[i * 4 + 2]; pixels[n + i] = data[i * 4 + 1]; pixels[2 * n + i] = data[i * 4];
+      }
+      const tensor = new ort.Tensor('float32', pixels, [1, 3, size, size]);
+      const result = await model.run({ [model.inputNames[0]]: tensor });
+      return decodeVehicleDetections(result[model.outputNames[0]], width, height, scale, limit, minScore);
+    },
+  };
+}

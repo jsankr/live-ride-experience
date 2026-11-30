@@ -1,3 +1,4 @@
+import { loadWatchDetector } from './ai-models.js';
 import { airCategory, airCell } from './air-quality.js';
 import { setupEvidenceLocation } from './evidence-location.js';
 import { analyzeEvidence, loadDetector, readPlateCrop } from './evidence-analysis.js';
@@ -617,7 +618,7 @@ async function reportImages(list) {
     const im = {}, p = r.photos[r.keyPhoto] || r.photos[0];
     if (p?.blob) {
       const lines = [`${stamp(r.t)}  ·  ${r.lat != null ? `${r.lat.toFixed(6)}, ${r.lon.toFixed(6)} (±${Math.round(r.accuracy || 0)} m)` : 'no GPS fix'}`,
-        `${r.auto ? `Wrong-side ${(r.vehicleType || r.auto.type || 'vehicle').toLowerCase()} coming toward rider on the ${r.auto.keep === 'right' ? 'right' : 'left'}` : 'Captured by rider'}  ·  rider ${r.mySpeedKmh ?? '—'} km/h  ·  RideLens`];
+        `${r.auto ? `Suspected wrong-side ${(r.vehicleType || r.auto.type || 'vehicle').toLowerCase()} on the ${r.auto.keep === 'right' ? 'right' : 'left'}` : 'Captured by rider'}  ·  rider ${r.mySpeedKmh ?? '—'} km/h  ·  RideLens`];
       const stamped = await stampedSnapshot(p.blob, lines).catch(() => null);
       im.snapshot = await blobToDataUrl(stamped || p.blob);
     }
@@ -1274,16 +1275,16 @@ async function capture(detection = null) {
       // hands-free trigger: keep the measurements that caused it, pre-fill the vehicle type
       const { shots, context, ...measured } = detection; // the photos are stored once, as the report's photos
       rep = await db.updateReport(rep.id, (r) => ({ ...r, auto: { ...measured, focused, opticalZoom: zoomed?.zoom ?? null, shots: shots?.length ?? 0 }, vehicleType: r.vehicleType || detection.type,
-        notes: r.notes || `Auto-detected: ${detection.type} coming toward you on your ${detection.keep === 'right' ? 'right' : 'left'} (wrong side), ~${detection.distanceM} m away, its own speed ~${detection.oncomingKmh} km/h toward you while you rode at ${detection.ownSpeedKmh ?? '?'} km/h.` })) || rep;
+        notes: r.notes || `Auto-detection for review: possible ${detection.type} approaching on your ${detection.keep === 'right' ? 'right' : 'left'} (wrong side), ~${detection.distanceM} m away, its own speed ~${detection.oncomingKmh} km/h toward you while you rode at ${detection.ownSpeedKmh ?? '?'} km/h.` })) || rep;
     }
     if (recording && rideId === associatedRide) {
       const ev = { id: rep.id, type: 'wrongside', t: rep.t, lat: rep.lat, lon: rep.lon, speedKmh: speed, severity: 'severe', auto: detection || undefined };
       analyzer.events.push(ev); onEvent(ev);
     }
     recordIncident(detection ? 'wrongside' : 'manual', { reportId: rep.id, auto: detection || undefined, t: capturedAt }, frames);
-    if (!immersive) toast(detection ? `Wrong-side ${detection.type.toLowerCase()} detected · ${frames.length} photos saved` : `Saved ${frames.length} photos · analysing vehicle and plate`);
+    if (!immersive) toast(detection ? `Possible wrong-side ${detection.type.toLowerCase()} · ${frames.length} photos saved` : `Saved ${frames.length} photos · analysing vehicle and plate`);
     if (detection) navigator.vibrate?.([80, 60, 80]);
-    hudAlert(settings.discreet !== false ? '✓ Saved' : detection ? `Wrong-side ${detection.type.toLowerCase()} on your ${detection.keep === 'right' ? 'right' : 'left'} · ${detection.distanceM} m · photos saved` : `Captured ${frames.length} photos`);
+    hudAlert(settings.discreet !== false ? '✓ Saved' : detection ? `Possible wrong-side ${detection.type.toLowerCase()} on your ${detection.keep === 'right' ? 'right' : 'left'} · ${detection.distanceM} m · photos saved` : `Captured ${frames.length} photos`);
     if (currentView === 'wrongside') renderReports();
     analysisQueue = analysisQueue.then(async () => {
       let timer;
@@ -1325,17 +1326,20 @@ function startAuto() {
   if (autoStop || !camOn) return;
   $('autoStatus').textContent = 'Loading vehicle detector…';
   autoStop = startAutoWatch({
-    video: $('camVideo'), overlay: $('camOverlay'), loadDetector, keep: settings.keepSide || 'left',
+    video: $('camVideo'), overlay: $('camOverlay'), loadDetector: loadWatchDetector, keep: settings.keepSide || 'left',
     isPaused: () => evidenceBusy, isDiscreet: () => immersive && settings.discreet !== false,
-    getOwnSpeedKmh: () => { const sn = analyzer.snapshot(); return sn.speedSrc !== 'none' && Date.now() - (sn.fix?.t ?? 0) < 5000 ? sn.speedKmh : null; },
+    getOwnSpeedKmh: () => {
+      const sn = analyzer.snapshot();
+      return sn.speedSrc !== 'none' && Date.now() - (sn.fix?.t ?? 0) < 2500 ? sn.speedKmh : null;
+    },
     focusOn: (nx, ny) => camera.focusAt(nx, ny),
     // the moment a wrong-side vehicle is recognised (photos follow ~1-2 s later, when it is closest)
     onDetect: () => navigator.vibrate?.(60),
     onAlert: (d) => {
-      const detection = { type: d.type, category: d.category, vehicleClass: d.vehicleClass === 'person' ? 'motorcycle' : d.vehicleClass, distanceM: d.distanceM, lateralM: d.lateralM, closingKmh: d.closingKmh,
+      const detection = { type: d.type, category: d.category, vehicleClass: d.vehicleClass, distanceM: d.distanceM, lateralM: d.lateralM, closingKmh: d.closingKmh,
         oncomingKmh: d.oncomingKmh, oncomingMinKmh: d.oncomingMinKmh, sizeMeasured: d.sizeMeasured, shots: d.shots, context: d.context,
         ownSpeedKmh: d.ownSpeedKmh, score: d.score, sightings: d.sightings, keep: settings.keepSide || 'left',
-        box: d.box.map((v, i) => +(v / (i % 2 ? d.frameH : d.frameW)).toFixed(4)) };
+        spanS: d.spanS, box: d.box.map((v, i) => +(v / (i % 2 ? d.frameH : d.frameW)).toFixed(4)) };
       if ($('fab').classList.contains('busy')) { if (pendingAuto.length < 3) pendingAuto.push(detection); return; }
       capture(detection);
     },
@@ -1484,7 +1488,7 @@ function findingsHtml(r) {
   if (au && fromOldDetector(r)) rows.push(['Check first', 'Made by the old detector (before the 27 Nov fix), which took slower vehicles you were overtaking, and some parked ones, for oncoming traffic. If the photo shows the vehicle\u2019s back (tail lamps, rear plate), it was going your way: dismiss or delete this report.']);
   // The direction is measured from how fast the vehicle's distance shrank, not from which
   // side of it is in view: say so, so the photo is checked against it.
-  if (au) rows.push(['Direction', `Measured as coming toward you on your ${au.keep === 'right' ? 'right' : 'left'}: its distance shrank at ${au.closingKmh} km/h while you rode at ${au.ownSpeedKmh ?? '?'} km/h, so it was moving ~${au.oncomingKmh} km/h toward you${au.oncomingMinKmh != null ? ` (at least ${au.oncomingMinKmh} km/h${au.sizeMeasured ? ', size measured from the road' : ''})` : ''}. Seen ${au.sightings}× over ${au.spanS ?? '?'} s. Measured, not seen: a photo of its back means it was not wrong-side.`]);
+  if (au) rows.push(['Direction estimate', `Possible oncoming vehicle on your ${au.keep === 'right' ? 'right' : 'left'}. Estimated closing speed ${au.closingKmh} km/h, rider speed ${au.ownSpeedKmh ?? '—'} km/h. Review the photos before reporting.`]);
   if (au) rows.push(['Camera focus', au.focused ? 'Moved to the vehicle before the photos' : 'Not adjustable in this browser (camera autofocus used)']);
   if (a.vehicle) rows.push(['Vehicle', `${a.vehicle.color ? `${a.vehicle.color} ` : ''}${a.vehicle.type}${a.vehicle.category && a.vehicle.category !== a.vehicle.type ? ` · ${a.vehicle.category.toLowerCase()}` : ''} (${a.vehicle.confidence != null ? `${Math.round(a.vehicle.confidence * 100)} %` : 'tracked'})${a.vehicle.riders ? ` · ${a.vehicle.riders} rider${a.vehicle.riders > 1 ? 's' : ''} seen` : ''}`]);
   if (a.plate) rows.push(['Plate read', `${a.plate.value} (OCR ${Math.round(a.plate.confidence)} %${a.plate.votes ? `, same result ${a.plate.votes}× across ${a.plate.framesRead} frame${a.plate.framesRead > 1 ? 's' : ''}` : ''}${a.plate.detector ? `, plate found ${Math.round(a.plate.detector * 100)} %` : ''})${a.plate.accepted ? '' : ' · low confidence: check it'}`]);

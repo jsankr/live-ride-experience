@@ -1,38 +1,21 @@
 // Hands-free wrong-side detection.
 //
 // Pure tracking/decision logic (createWrongSideTracker) is DOM-free and unit-tested.
-// The browser loop (startAutoWatch) feeds it COCO-SSD detections from the live camera.
+// The browser loop (startAutoWatch) feeds it YOLOX-Nano detections from the live camera.
 //
-// How a vehicle is judged "wrong side" (all estimates, never certainties):
-//  1. Distance from apparent size. Cars, buses and trucks use box HEIGHT: their box width
-//     includes the side of the vehicle once it is off to one side, and that side grows
-//     faster than the rear as we close in, which made slower traffic we overtake on the
-//     left look like it was coming at us. Two-wheelers use box WIDTH (narrow head-on,
-//     and the box height changes when the rider is or is not part of the detection).
-//  2. Closing speed from a robust (median-of-slopes) fit of distance over ≥3 sightings.
-//  3. "Oncoming" when it closes faster than the rider is moving by more than the size
-//     guess could be wrong by (a tempo and a lorry are both "truck" to the detector).
-//  4. "In our lane" from the lateral offset in metres at that distance:
-//     keep-left traffic (India) → oncoming traffic belongs on our right; an oncoming
-//     vehicle at or left of our line of travel is on the wrong side.
-//  5. A car, bus or truck showing red tail lamps on both sides is seen from behind and is
-//     never flagged, whatever the numbers say.
-// Every trigger is saved as "suspected" with the numbers behind it for human review.
-
+// Automatic capture requires a real vehicle track and repeated evidence that both its
+// scale and road-contact point approach faster than our own speed. Rear lamps can veto
+// a candidate. The lane and speed estimates still need human review.
 export const REAL_WIDTH_M = { car: 1.75, motorcycle: 0.75, bicycle: 0.55, person: 0.5, bus: 2.55, truck: 2.0 };
 export const REAL_HEIGHT_M = { car: 1.55, bus: 3.1, truck: 2.4, motorcycle: 1.6, bicycle: 1.6, person: 1.6 };
-// Smallest real size a vehicle of the class can have (height for 4w, width for 2w).
-// A PARKED vehicle smaller than the class average looks nearer than it is, so its distance
-// seems to shrink faster than we ride and it passes for oncoming: a hatchback, an auto
-// rickshaw (the detector calls it "truck") or a scooter. Deciding with the smallest size
-// means a parked vehicle of any plausible size reads as closing no faster than we ride.
+// Approximate minimum sizes used to reject implausible ground-contact fits.
 export const MIN_SIZE_M = { car: 1.4, bus: 2.9, truck: 1.65, motorcycle: 0.6, bicycle: 0.45, person: 0.4 };
-export const LABELS = { motorcycle: 'Two-wheeler', car: 'Car', bus: 'Bus', truck: 'Truck / tempo', bicycle: 'Cycle', person: 'Two-wheeler' };
-const GROUP = { car: '4w', bus: '4w', truck: '4w', motorcycle: '2w', bicycle: '2w', person: '2w' };
-// small, head-on two-wheelers score low on COCO-SSD; the tracking checks protect precision
+export const LABELS = { motorcycle: 'Two-wheeler', car: 'Car', bus: 'Bus', truck: 'Truck / tempo', bicycle: 'Cycle' };
+const GROUP = { car: '4w', bus: '4w', truck: '4w', motorcycle: '2w', bicycle: '2w' };
+// Tracking also requires several usable observations of the vehicle itself.
 export const MIN_SCORE = { car: 0.45, bus: 0.45, truck: 0.45, motorcycle: 0.3, bicycle: 0.3, person: 0.4 };
 const WHEELS = new Set(['motorcycle', 'bicycle']);
-export const WHEEL_CATEGORY = { motorcycle: 'Two-wheeler', bicycle: 'Two-wheeler', person: 'Two-wheeler', car: 'Four-wheeler', bus: 'Heavy vehicle', truck: 'Four-wheeler or heavier' };
+export const WHEEL_CATEGORY = { motorcycle: 'Two-wheeler', bicycle: 'Two-wheeler', car: 'Four-wheeler', bus: 'Heavy vehicle', truck: 'Four-wheeler or heavier' };
 
 // Overlap measured against the SMALLER box: an approaching vehicle's box can grow
 // several-fold between checks, which plain IoU would treat as a different vehicle.
@@ -42,22 +25,18 @@ export const overlap = (a, b) => {
   const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
   return inter / (Math.min(a[2] * a[3], b[2] * b[3]) || 1);
 };
-const union = (a, b) => {
-  const x = Math.min(a[0], b[0]), y = Math.min(a[1], b[1]);
-  return [x, y, Math.max(a[0] + a[2], b[0] + b[2]) - x, Math.max(a[1] + a[3], b[1] + b[3]) - y];
-};
-
-// A head-on two-wheeler is often detected as a person, a motorcycle, or both. Merge a
-// rider into the bike under them, so one vehicle is one track whatever the detector says.
+// A person can corroborate a bike detection. Keep the vehicle box unchanged so a
+// pedestrian or the appearance of a rider's head cannot change distance or road contact.
 export function mergeRiders(detections) {
-  const out = detections.filter((d) => GROUP[d.class] && d.class !== 'person').map((d) => ({ ...d }));
-  for (const p of detections.filter((d) => d.class === 'person')) {
-    const pcx = p.bbox[0] + p.bbox[2] / 2;
-    const bike = out.find((d) => WHEELS.has(d.class) && overlap(d.bbox, p.bbox) > 0.25 && pcx >= d.bbox[0] && pcx <= d.bbox[0] + d.bbox[2]);
-    if (bike) { bike.bbox = union(bike.bbox, p.bbox); bike.score = Math.max(bike.score, p.score); bike.withRider = true; bike.clipped = bike.clipped || p.clipped; }
-    else out.push({ ...p });
+  const vehicles = detections.filter((det) => GROUP[det.class]).map((det) => ({ ...det }));
+  const people = detections.filter((det) => det.class === 'person');
+  for (const bike of vehicles.filter((det) => WHEELS.has(det.class))) {
+    bike.withRider ||= people.some((person) => {
+      const cx = person.bbox[0] + person.bbox[2] / 2;
+      return cx >= bike.bbox[0] && cx <= bike.bbox[0] + bike.bbox[2] && overlap(bike.bbox, person.bbox) > 0.25;
+    });
   }
-  return out;
+  return vehicles;
 }
 
 // The same vehicle found in two overlapping tiles is one vehicle: keep the box that is not
@@ -137,7 +116,7 @@ function fit(points, noiseFrac = 0) { // distance over time (seconds): median-of
 // detector calls it. Returns { sizeM, r2 } or null.
 export function groundSize(obs, sizeOf, camHeightM) {
   const n = obs.length;
-  if (n < 5) return null;
+  if (n < 4) return null;
   const xs = obs.map(sizeOf), ys = obs.map((o) => o.box[1] + o.box[3]);
   const mx = xs.reduce((a, b) => a + b) / n, my = ys.reduce((a, b) => a + b) / n;
   let sxy = 0, sxx = 0, syy = 0;
@@ -160,31 +139,26 @@ export function createWrongSideTracker(options = {}) {
     // or dead ahead. Oncoming traffic on our right is legitimate and ignored.
     sideEdgeM: 0.2,        // max lateral offset toward the oncoming side (m) that still counts
     minOwnVelocityKmh: 12, // the vehicle's own speed toward us must exceed this...
-    minOwnVelocityFrac: 0.25, // ...and this fraction of our speed when its size is only assumed
-    measuredOwnVelocityFrac: 0.1, // ...or this fraction when its size was measured
-    riderOnlyExtraKmh: 8,  // a rider seen without a bike must be clearly faster than a jogger
+    minOwnVelocityFrac: 0.25, // ...and this fraction of our speed without corroborating rider or lamp evidence
     maxOwnVelocityKmh: 140, // faster than this is a measurement glitch, not a vehicle
     minDistanceM: 4,       // closer than this the box is usually cut off by the picture edge
-    minSightings: 4,       // seen at least this many times (13 of 15 false alerts on 27 Nov had only 3)...
-    minSpanS: 0.5,         // ...over at least this long...
+    minSightings: 4,
+    minSpanS: 0.8,
     minFitR2: 0.6,         // ...closing steadily (distances on a straight line, not jitter)
     // The vehicle's speed toward us must clear the threshold by this many standard errors.
     // 13 of the 15 false alerts on 27 Nov fired on the minimum 3 sightings: with so few
     // points, jitter alone makes some overtaken cars look like they are coming at us.
-    confidenceZ: 1.0,
+    confidenceZ: 0.8,
     boxNoiseFrac: 0.08,
     camHeightM: 1.1,       // phone lens height above the road (handlebar mount); refined from car tracks
     camHeightErr: 0.08,    // how wrong that height may be
-    minGroundR2: 0.95,     // tyre-contact line must fit this well to trust the measured size    // typical box-size error on a moving bike (vibration + detector jitter)
-    requireOwnSpeed: true, // without GPS speed we cannot tell oncoming from slower traffic
-    riddenSizeK: 1.0,      // a ridden two-wheeler: its class's typical width...
+    minGroundR2: 0.90,     // require a consistent relationship between the bottom and size
     riddenMinKmh: 10,      // ...coming at us at least this fast...
     riddenOwnVelocityFrac: 0.22, // ...and this fraction of our speed (a person on a parked scooter at 60 km/h stays below)
-    // headlamp on (AHO): it is running and facing us, the parked-scooter doubt is gone
+    // Lamp evidence only adjusts the margin after road motion has been established.
     litMinKmh: 8,
     litOwnVelocityFrac: 0.15,
-    litConfidenceZ: 0.4,
-    confirmChecks: 1,      // consecutive checks that must agree before an alert
+    confirmChecks: 2,      // close-in-time checks that must agree before an alert
     minScore: MIN_SCORE,
     ...options,
   };
@@ -246,9 +220,10 @@ export function createWrongSideTracker(options = {}) {
     const clippedBox = ([x, y, w, h], rg = region) => x <= rg[0] + edge || x + w >= rg[0] + rg[2] - edge
       || y <= rg[1] + edge || y + h >= rg[1] + rg[3] - edge;
     const t = tMs / 1000;
+    if (!Number.isFinite(ownSpeedKmh) || ownSpeedKmh < 0) ownSpeedKmh = null;
     if (ownSpeedKmh != null) speeds.push([t, ownSpeedKmh]);
     while (speeds.length && t - speeds[0][0] > 8) speeds.shift();
-    const vehicles = dedupeTiles(mergeRiders(detections.filter((d) => GROUP[d.class] && scoreOk(d))), clippedBox);
+    const vehicles = dedupeTiles(mergeRiders(detections.filter((d) => (GROUP[d.class] || d.class === 'person') && scoreOk(d))), clippedBox);
     // Associate detections with tracks. Box overlap alone failed for exactly the vehicles we
     // want: a small rider coming at us on the left slides sideways by more than its own width
     // between checks, so every sighting started a new track and none reached 3 sightings.
@@ -307,74 +282,82 @@ export function createWrongSideTracker(options = {}) {
 
     const alerts = [];
     refineCamHeight();
-    if (ownSpeedKmh == null && cfg.requireOwnSpeed) return alerts;
     for (const tr of tracks.values()) {
-      if (tr.fired || tr.last.clipped) continue;
+      if (tr.fired) continue;
+      if (ownSpeedKmh == null || t - (tr.passedAt ?? -Infinity) > 0.85) tr.passes = 0;
+      if (tr.last.t !== t) continue;
+      if (tr.last.clipped || tr.last.cls !== tr.cls || ownSpeedKmh == null) { tr.passes = 0; continue; }
+      const previousPasses = tr.passes || 0;
+      tr.passes = 0;
       const cls = tr.cls;
-      const good = tr.obs.filter((o) => !o.clipped).map((o) => ({ ...o, d: distanceOf(o.box, tr.group === '4w' ? cls : o.cls, tr.group, frameW) }));
+      const good = tr.obs.filter((o) => !o.clipped && o.cls === cls).map((o) => ({ ...o, d: distanceOf(o.box, cls, tr.group, frameW) }));
       if (good.length < cfg.minSightings) { tr.decision = { t, cls, sightings: good.length, reason: 'too few sightings' }; continue; }
       const span = good[good.length - 1].t - good[0].t;
       if (span < cfg.minSpanS) { tr.decision = { t, cls, sightings: good.length, reason: 'seen too briefly' }; continue; }
       const { slope, r2, se } = fit(good, cfg.boxNoiseFrac);
       if (r2 < cfg.minFitR2) { tr.decision = { t, cls, sightings: good.length, reason: 'unsteady approach' }; continue; }
-      if (tr.group === '4w') { // tail lamps on both sides: we are looking at its back
-        const checked = tr.obs.filter((o) => o.rear != null), rear = checked.filter((o) => o.rear).length;
-        if (checked.length && rear >= Math.max(1, checked.length / 2)) { tr.vetoed = 'rear lamps'; tr.decision = { t, cls, sightings: good.length, reason: 'tail lamps (seen from behind)' }; continue; }
+      // Rear-lamp evidence vetoes an otherwise plausible approach.
+      const checked = good.filter((o) => o.rear != null);
+      const rear = checked.filter((o) => o.rear).length;
+      if (rear >= Math.max(1, checked.length / 2)) {
+        tr.vetoed = 'rear lamps';
+        tr.decision = { t, cls, sightings: good.length, reason: 'possible rear lamps' };
+        continue;
       }
-      const riderOnly = tr.group === '2w' && !tr.obs.some((o) => WHEELS.has(o.cls));
-      const closingKmh = -slope * 3.6;
-      const own = ownSpeedKmh ?? 0;
+      const own = ownSpeedKmh;
       // GPS speed lags ~1 s: while we accelerate it reads low, and a parked car seems to
       // close faster than we ride. Use our highest speed over the track and the second before.
       const ownMax = speeds.filter(([ts]) => ts >= good[0].t - 1.5).reduce((m, [, v]) => Math.max(m, v), own);
-      const ownVelocityKmh = closingKmh - own; // the other vehicle's own speed toward us (best guess)
-      // Size used for distance: measured from the tyre-contact line when the fit is good
-      // (then a parked vehicle of any size reads as parked), else the smallest plausible
-      // size of its class (safe, but costs some real catches).
-      const prior = (tr.group === '4w' ? REAL_HEIGHT_M : REAL_WIDTH_M)[cls] || 1;
+      const prior = (tr.group === '4w' ? REAL_HEIGHT_M : REAL_WIDTH_M)[cls];
       const sizePx = (o) => (tr.group === '4w' ? o.box[3] : o.box[2]);
       const gs = groundSize(good, sizePx, camHeight);
-      const measured = gs && gs.r2 >= cfg.minGroundR2 && gs.sizeM > (MIN_SIZE_M[cls] ?? 0) * 0.6 && gs.sizeM < prior * 2.5;
-      if (measured) noteHorizon(gs);
-      // A two-wheeler seen WITH its rider on it in most sightings is being ridden: parked
-      // scooters at the kerb are mostly riderless. Assuming the smallest scooter for those
-      // (×0.8) meant a rider coming at us at 20 km/h while we rode at 40 was never flagged
-      // (27 Nov 12:50 ride: 0 alerts). Ridden: the class's typical size and a smaller margin.
-      const ridden = tr.group === '2w' && !riderOnly && tr.obs.filter((o) => o.rider).length >= Math.max(2, tr.obs.length * 0.4);
-      // headlamp on, seen in at least 2 checks: its engine runs and we see its front
-      const lit = tr.group === '2w' && tr.obs.filter((o) => o.lit).length >= 2;
-      const easy = lit || ridden; // evidence it is moving, not parked
-      const sizeK = measured ? (gs.sizeM / prior) * (1 - (lit ? 0 : cfg.camHeightErr)) : easy ? cfg.riddenSizeK : (MIN_SIZE_M[cls] ?? prior) / prior;
-      if (measured && cls === 'car') carHeights.push(gs.sizeM);
-      const ownVelocityMinKmh = closingKmh * sizeK - ownMax; // the least it can be: smallest size, highest own speed
-      const last = good[good.length - 1];
+      const validGround = gs && gs.r2 >= cfg.minGroundR2 && gs.horizonY >= 0
+        && gs.horizonY < frameH * 0.85 && gs.sizeM > MIN_SIZE_M[cls] * 0.6 && gs.sizeM < prior * 2.5;
+      if (!validGround) { tr.decision = { t, cls, sightings: good.length, reason: 'uncertain road contact' }; continue; }
+      noteHorizon(gs);
+      if (cls === 'car') carHeights.push(gs.sizeM);
+      const f = frameW / (2 * tanHalf());
+      const roadTrack = good.map((o) => ({ t: o.t, d: f * camHeight / (o.box[1] + o.box[3] - gs.horizonY) }));
+      if (roadTrack.some((o) => !Number.isFinite(o.d) || o.d <= 0)) continue;
+      const ground = fit(roadTrack, cfg.boxNoiseFrac);
+      if (ground.r2 < cfg.minFitR2 || ground.slope >= 0) {
+        tr.decision = { t, cls, sightings: good.length, reason: 'unsteady road approach' }; continue;
+      }
+      const ridden = tr.group === '2w' && good.filter((o) => o.rider).length >= Math.max(2, good.length * 0.4);
+      const lit = tr.group === '2w' && good.filter((o) => o.lit).length >= 2;
+      const sizeK = gs.sizeM / prior;
+      const closingKmh = Math.min(-slope * sizeK, -ground.slope) * 3.6;
+      const ownVelocityKmh = closingKmh - own;
+      const errorKmh = Math.max(se * sizeK, ground.se) * 3.6;
+      const ownVelocityMinKmh = (closingKmh - cfg.confidenceZ * errorKmh) * (1 - cfg.camHeightErr) - ownMax;
+      const last = roadTrack.at(-1);
       const lateral = ((tr.last.box[0] + tr.last.box[2] / 2) / frameW - 0.5) * 2 * last.d * tanHalf(); // m, + = right of our line
       const near = last.d <= cfg.triggerDistanceM && last.d >= cfg.minDistanceM;
       const towardOncoming = cfg.keep === 'left' ? lateral : -lateral;
       const inOurLane = towardOncoming <= cfg.sideEdgeM;
-      // with the size measured, the size error is already in sizeK; keep a small margin only
-      const frac = lit ? cfg.litOwnVelocityFrac : measured ? cfg.measuredOwnVelocityFrac : ridden ? cfg.riddenOwnVelocityFrac : cfg.minOwnVelocityFrac;
-      const needed = Math.max((lit ? cfg.litMinKmh : ridden ? cfg.riddenMinKmh : cfg.minOwnVelocityKmh) + (ownSpeedKmh == null ? 7 : 0) + (riderOnly ? cfg.riderOnlyExtraKmh : 0), frac * ownMax);
-      const sure = ownVelocityMinKmh - (lit ? cfg.litConfidenceZ : cfg.confidenceZ) * se * 3.6 * sizeK; // speed toward us we are fairly sure of
+      const frac = lit ? cfg.litOwnVelocityFrac : ridden ? cfg.riddenOwnVelocityFrac : cfg.minOwnVelocityFrac;
+      const needed = Math.max((lit ? cfg.litMinKmh : ridden ? cfg.riddenMinKmh : cfg.minOwnVelocityKmh), frac * ownMax);
+      const sure = ownVelocityMinKmh;
       // what decided, for the ride's diagnostics (why a vehicle on our side was NOT flagged)
+      const speedLimit = tr.group === '2w' ? Math.min(90, cfg.maxOwnVelocityKmh) : cfg.maxOwnVelocityKmh;
       tr.decision = { t, cls, sightings: good.length, d: +last.d.toFixed(1), lateralM: +towardOncoming.toFixed(1), ownKmh: Math.round(ownMax),
-        closingKmh: Math.round(closingKmh), sureKmh: Math.round(sure), neededKmh: Math.round(needed), ridden, lit, measured: !!measured,
-        reason: !inOurLane ? 'other lane' : !near ? (last.d > cfg.triggerDistanceM ? 'still far' : 'too close') : sure < needed ? 'not clearly oncoming' : ownVelocityKmh > cfg.maxOwnVelocityKmh ? 'implausible speed' : 'flagged' };
-      const pass = near && inOurLane && sure >= needed && ownVelocityKmh <= cfg.maxOwnVelocityKmh;
-      // must hold on consecutive checks: one lucky fit on jittery boxes is not enough
-      tr.passes = pass ? (tr.passes || 0) + 1 : 0;
+        closingKmh: Math.round(closingKmh), sureKmh: Math.round(sure), neededKmh: Math.round(needed), ridden, lit, measured: true,
+        reason: !inOurLane ? 'other lane' : !near ? (last.d > cfg.triggerDistanceM ? 'still far' : 'too close') : sure < needed ? 'not clearly oncoming' : ownVelocityKmh > speedLimit ? 'implausible speed' : 'flagged' };
+      const pass = near && inOurLane && sure >= needed && ownVelocityKmh <= speedLimit;
+      // One lucky fit cannot trigger a capture.
+      tr.passes = pass ? previousPasses + 1 : 0;
+      if (pass) tr.passedAt = t;
       if (pass && tr.passes >= cfg.confirmChecks) {
         tr.fired = true;
         alerts.push({
           trackId: tr.id, vehicleClass: cls, type: LABELS[cls], category: WHEEL_CATEGORY[cls], box: tr.last.box,
-          oncomingMinKmh: Math.round(ownVelocityMinKmh), sizeMeasured: measured ? +gs.sizeM.toFixed(2) : null,
+          oncomingMinKmh: Math.round(ownVelocityMinKmh), sizeMeasured: +gs.sizeM.toFixed(2),
           distanceM: +last.d.toFixed(1), lateralM: +towardOncoming.toFixed(1),
           closingKmh: Math.round(closingKmh), oncomingKmh: Math.round(ownVelocityKmh),
-          ownSpeedKmh: ownSpeedKmh == null ? null : Math.round(ownSpeedKmh),
+          ownSpeedKmh: Math.round(own),
           score: +Math.max(...tr.obs.map((o) => o.score)).toFixed(2), sightings: good.length,
-          fitR2: +r2.toFixed(2), spanS: +span.toFixed(1), riderOnly, ridden, headlamp: lit, uncertaintyKmh: Math.round(se * 3.6),
-          // it closes faster than we move, so it is driving toward us: we should see its front
-          direction: 'toward you', view: 'front',
+          fitR2: +r2.toFixed(2), spanS: +span.toFixed(1), ridden, headlamp: lit, uncertaintyKmh: Math.round(errorKmh),
+          direction: 'estimated toward you',
         });
       }
     }
@@ -390,7 +373,7 @@ export function createWrongSideTracker(options = {}) {
 // of the road, from the kerb to just past the centre where distant vehicles appear.
 // Only this crop is analysed, which costs less than the whole frame and gives distant
 // vehicles on the left more pixels. Returns [x, y, w, h] in source pixels.
-// COCO-SSD (lite_mobilenet_v2) squeezes whatever it is given into 300 × 300 px. A tall
+// The 416 px input preserves more detail with a near-square crop. A tall
 // portrait crop was squeezed 4× vertically and 2× horizontally, so a two-wheeler 20 m away
 // shrank to ~20 px and was missed. The crop is now close to square (the band from just
 // above the horizon to the near road), so nothing is squeezed more than ~1.3×.
@@ -401,7 +384,7 @@ export function watchRegion(keep, vw, vh) {
 
 // Far tile: a zoomed view of the road around the horizon on the rider's side, where a
 // wrong-side rider first appears. The main crop squeezes ~1300 px into the detector's
-// 300 px, so a scooter was found only 5-13 m away: too late for 4 sightings at a closing
+// model input, so a scooter may be found too late for repeated sightings at a closing
 // speed of 60 km/h. This tile is ~2× finer and finds it at ~25-40 m. horizonFrac: where the
 // horizon sits in the frame (learned from tracks; 0.42 until then).
 export function farRegion(keep, vw, vh, horizonFrac = null) {
@@ -419,7 +402,7 @@ export function farRegion(keep, vw, vh, horizonFrac = null) {
 export function nextInterval({ ownSpeedKmh, active, lastInferMs = 0 }) {
   // A wrong-side rider closing at 65 km/h (us 40 + them 25) crosses the 30 m → 6 m window in
   // about 1.3 s. Three clean sightings in that window need a check every ~0.3 s or faster.
-  const base = ownSpeedKmh != null && ownSpeedKmh < 5 ? 1200 : active ? 150 : 250;
+  const base = ownSpeedKmh != null && ownSpeedKmh < 5 ? (active ? 400 : 1200) : active ? 150 : 250;
   return Math.min(2000, Math.max(base, 2 * lastInferMs));
 }
 
@@ -515,17 +498,21 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
       const main = watchRegion(keep, vw, vh);
       const own = getOwnSpeedKmh();
       // the far tile finds wrong-side riders 25-40 m away; skipped while stopped (nothing closes fast)
-      const regions = own != null && own < 5 ? [main] : [main, farRegion(keep, vw, vh, tracker.horizonFrac)];
-      const k = 384 / Math.max(main[2], main[3]); // detector frame scale (the detector resizes to 300 px anyway)
+      const regions = own != null && own < 5 && !active ? [main] : [main, farRegion(keep, vw, vh, tracker.horizonFrac)];
+      const k = 416 / Math.max(main[2], main[3]); // detector frame scale
       const fw = vw * k, fh = vh * k;
       const preds = [];
+      const tNow = Date.now() / 1000;
       const t0 = performance.now();
-      for (let i = 0; i < regions.length; i++) {
-        const [rx, ry, rw, rh] = regions[i];
-        const c = tileCanvas[i], kt = 384 / Math.max(rw, rh);
+      const tiles = regions.map(([rx, ry, rw, rh], i) => {
+        const c = tileCanvas[i], kt = 416 / Math.max(rw, rh);
         c.width = Math.round(rw * kt); c.height = Math.round(rh * kt);
         c.getContext('2d').drawImage(src, rx, ry, rw, rh, 0, 0, c.width, c.height);
-        const raw = await detector.detect(c, 20, 0.25); // busy roads: 10 boxes left out the faint ones
+        return { c, kt, rx, ry, rw, rh };
+      });
+      for (const { c, kt, rx, ry, rw, rh } of tiles) {
+        const raw = await detector.detect(c, 20, 0.25);
+        if (stopped) return;
         const tile = [rx * k, ry * k, rw * k, rh * k];
         // back to full-frame coordinates (at scale k) so distance and lateral offset stay correct
         for (const p of raw) preds.push({ ...p, tile, bbox: [rx * k + (p.bbox[0] / kt) * k, ry * k + (p.bbox[1] / kt) * k, (p.bbox[2] / kt) * k, (p.bbox[3] / kt) * k] });
@@ -539,7 +526,9 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
         const [bx, by, bw, bh] = p.bbox.map((v) => v / k);
         lampCtx.drawImage(src, bx, by, bw, two ? bh * 0.75 : bh, 0, 0, lamp.width, lamp.height);
         const px = lampCtx.getImageData(0, 0, lamp.width, lamp.height);
-        if (four) p.rear = looksLikeRear(tailLightScore(px)); else p.lit = looksLit(headlampScore(px));
+        const lamps = tailLightScore(px);
+        p.rear = looksLikeRear(lamps) || (two && lamps.middle >= 0.025 && lamps.middle > 2.5 * Math.max(lamps.left, lamps.right));
+        if (two) p.lit = looksLit(headlampScore(px));
       }
       frames++;
       const nowMs = performance.now();
@@ -547,7 +536,7 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
       stats.lastCheck = nowMs; stats.checks++; stats.inferMsSum += lastInferMs;
       // portrait streams see a narrower horizontal angle than landscape ones
       tracker.config.fovDeg = vw >= vh ? 64 : 48;
-      const tNow = Date.now() / 1000;
+      if (stopped) return;
       const alerts = tracker.update(tNow * 1000, preds, fw, fh, own, [main[0] * k, main[1] * k, main[2] * k, main[3] * k]);
       for (const tr of tracker.tracks) if (!stats.lastIds.has(tr.id) && tr.obs.length >= 2) { stats.lastIds.add(tr.id); stats.vehiclesSeen++; }
       if (stats.lastIds.size > 500) stats.lastIds = new Set([...stats.lastIds].slice(-200));

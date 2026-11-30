@@ -315,6 +315,8 @@ try {
   await evidencePage.getByRole('button', { name: 'Start camera' }).click();
   // the camera opens full screen with its controls drawn over the picture
   await evidencePage.locator('#hud').waitFor();
+  await evidencePage.waitForFunction(() => Number.isFinite(window.__autoWatchStatus?.inferMs), null, { timeout: 30000 });
+  assert.ok(await evidencePage.evaluate(() => window.__autoWatchStatus.inferMs > 0), 'live YOLOX model completed inference');
   const hud = await evidencePage.evaluate(() => {
     const cam = document.getElementById('camBox').getBoundingClientRect();
     const inView = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && r.width > 40; };
@@ -370,7 +372,7 @@ try {
   await evidencePage.locator('#wsList .item').first().click();
   await evidencePage.getByText('Air at capture · India AQI 233', { exact: false }).waitFor();
   assert.equal(await evidencePage.locator('#rpType').inputValue(), 'Two-wheeler');
-  await evidencePage.getByText('Direction', { exact: true }).waitFor();
+  await evidencePage.getByText('Direction estimate', { exact: true }).waitFor();
   assert.equal(await evidencePage.locator('#rpPlate').inputValue(), 'KA01AB1234');
   const color = await evidencePage.evaluate(async () => {
     const { analyzeEvidence } = await import('/js/evidence-analysis.js');
