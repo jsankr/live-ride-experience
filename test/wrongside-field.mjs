@@ -1,6 +1,6 @@
 // Field model of the wrong-side watcher, for measuring catch rate and false alerts.
 // A vehicle is projected through the real watch geometry (portrait phone video, the
-// watched crop squeezed into the detector's 300 px input); the detector only sees it once
+// watched crop squeezed into the detector's 416 px input); the detector only sees it once
 // it is big enough there, then with box jitter, missed frames and person/bike flicker.
 import { createWrongSideTracker, watchRegion, REAL_WIDTH_M, REAL_HEIGHT_M } from '../public/js/wrongside-watch.js';
 
@@ -26,7 +26,7 @@ export function fieldRun({ seed = 1, own, other, lateral, cls = 'motorcycle', re
     const truth = [cx - w / 2, bottom - h, w, h];
     const dets = [];
     for (const [rx, ry, rw, rh] of regions) {
-      const k = 300 / Math.max(rw, rh); // detector input scale
+      const k = 416 / Math.max(rw, rh); // detector input scale
       const px = Math.min(w, h * 0.7) * k;
       const inside = truth[0] + w > rx && truth[0] < rx + rw && truth[1] + h > ry && truth[1] < ry + rh;
       if (!inside) continue;

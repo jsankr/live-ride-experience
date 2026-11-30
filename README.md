@@ -163,12 +163,11 @@ With **Hands-free** ticked, RideLens watches by itself.
 
 **Keep-left India (the default):** only vehicles **coming toward you on your left** count, i.e. between you and the kerb, or dead ahead (≤ 0.2 m right of your line). Oncoming traffic on your right is legitimate and ignored. Switch to keep-right in Setup if needed.
 - **What it looks at:** only your side of the picture (the left 62%, from the kerb to just past the centre). Everything else is simply recorded by the dashcam, with no live analysis.
-- **How it decides:** distance comes from the vehicle's apparent width. Its own speed toward you is its closing speed minus your GPS speed, so parked vehicles and traffic you're catching up to don't count.
-- **Only vehicles driving toward you (front view):** the vehicle must close in faster than you are moving, by at least 12 km/h and by a quarter of your own speed. That margin covers the ±25 % error of distance-from-width. A same-direction vehicle you overtake shows its rear and closes slower than your speed, so it never counts.
-- **Strict evidence:** the vehicle must be seen at least 3 times over 0.6 s, approaching steadily (distances on a straight line, R² ≥ 0.6), 4–30 m away, and not cut off by the picture edge. GPS speed is required: without it, oncoming and slower traffic look the same, so nothing is flagged. Your 26 Nov ride raised 75 alerts in 25 km under the old rules; 8 of them meet these.
+- **How it decides:** the live watcher uses the official [YOLOX-Nano ONNX model](https://github.com/Megvii-BaseDetection/YOLOX/tree/main/demo/ONNXRuntime). It needs a vehicle track with at least five usable sightings, a consistent change in the vehicle’s road-contact point, and two checks that agree it is approaching faster than the rider. A pedestrian alone cannot produce a vehicle report. Visible rear lamps can veto a candidate.
+- **Review every capture:** speed and lane are estimates from the camera and GPS. Parked and same-direction traffic should be filtered, and obscured, distant, or brief oncoming vehicles may be missed. Without recent rider speed, the app does not report a candidate.
 - **When it triggers:** it fires within 30 m. The burst capture includes the 4 s before, and vehicle type, colour and plate are read automatically. The report is tagged **AUTO**.
 - **Heat:**
-  - check rate: every 1.2 s when stopped, 0.5 s when moving, 0.3 s while a vehicle is near on your side;
+  - target check interval: 1.2 s when stopped with nothing nearby, 0.4 s when stopped with a vehicle nearby, and 0.15–0.25 s while moving;
   - never faster than 2× the time a check takes, so a hot, throttled phone automatically does less;
   - dashcam stamp drawn at 20 fps; pre-roll frame every 0.7 s.
 - **Evidence analysis (once per detection, on the saved photos only, so no extra heat while riding):**
