@@ -235,7 +235,7 @@ try {
   const done = page.locator('#rideDoneDialog[open]');
   await done.locator('img.ride-done-img').waitFor();
   const img = await done.locator('img.ride-done-img').evaluate((el) => el.decode().then(() => ({ w: el.naturalWidth, h: el.naturalHeight })));
-  assert.equal(img.w, 1080); assert.ok(img.h > 1800, `report image ${img.h} px tall`);
+  assert.equal(img.w, 1080); assert.ok(img.h > 3500, `report image ${img.h} px tall`);
   const [jpg] = await Promise.all([page.waitForEvent('download'), done.getByRole('button', { name: 'Save image (JPG)' }).click()]);
   assert.match(jpg.suggestedFilename(), /^RideLens_ride_.*\.jpg$/);
   assert.deepEqual([...(await readFile(await jpg.path())).subarray(0, 3)], [0xff, 0xd8, 0xff], 'a real JPEG');
