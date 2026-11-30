@@ -4,7 +4,7 @@ import { analyzeEvidence, loadDetector, readPlateCrop } from './evidence-analysi
 import { startAutoWatch } from './wrongside-watch.js';
 import { createYouTubePlayer, parseYouTubeLink, youTubeLinkIn } from './ytplayer.js';
 import { summarizeRoad, summarizeWrongSide, roadReportHtml, wrongSideReportHtml, blobToDataUrl, stampedSnapshot } from './ride-reports.js';
-import { rideDetail, detailReportHtml, detailReportJpeg, fmtDur as fmtSpan } from './ride-detail.js';
+import { rideDetail, detailReportHtml, detailReportJpeg, recordedRouteSegments, routeEmptyMessage, fmtDur as fmtSpan } from './ride-detail.js';
 import { parseCommand, startVoice, voiceSupported, listenOnce, placeFromSpeech } from './voice.js';
 import { BUILD } from './build-id.js';
 import { SKINS, SKIN_ORDER, DEFAULT_SKIN, applySkin, sceneSvg, svgUrl } from './skins.js';
@@ -232,6 +232,7 @@ function resetLive() {
   $('feed').innerHTML = '<li class="empty">Events appear here as you ride.</li>';
   $('evCount').textContent = '0';
   livePath?.setLatLngs([]); liveLayer?.clearLayers();
+  liveDot?.remove(); liveDot = null;
 }
 
 async function startRide() {
@@ -386,10 +387,21 @@ function publishCockpit(snap = analyzer.snapshot()) {
   if (track !== routeSource || track.length !== routeLength) {
     routeSource = track;
     routeLength = track.length;
-    const stride = Math.max(1, Math.ceil(track.length / 340));
-    route = [];
-    for (let index = 0; index < track.length; index += stride) route.push(track[index]);
-    if (track.length && route.at(-1) !== track.at(-1)) route.push(track.at(-1));
+    const segments = recordedRouteSegments(track);
+    const stride = Math.max(1, Math.ceil(segments.reduce((n, segment) => n + segment.length, 0) / 340));
+    route = segments.map((segment) => segment.filter((_, i) => i % stride === 0 || i === segment.length - 1));
+    if (liveMap && recording && track.length) {
+      livePath.setLatLngs(segments.map((segment) => segment.map((p) => [p.lat, p.lon])));
+      const point = segments.at(-1)?.at(-1) ?? track[0];
+      const ll = [point.lat, point.lon];
+      if (!liveDot) {
+        liveDot = L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: statusColor('good'), fillOpacity: 1 }).addTo(liveMap);
+        liveMap.setView(ll, 16);
+      } else if (!liveDot.getLatLng().equals(ll, 0)) {
+        liveDot.setLatLng(ll);
+        liveMap.panTo(ll, { animate: false });
+      }
+    }
   }
   const samples = analyzer.timeline;
   if (samples !== timelineSource || samples.length !== timelineLength) {
@@ -466,18 +478,6 @@ function frame(now) {
   const c = $('comfort'); c.className = `status-pill ${snap.comfort.status}`; c.textContent = snap.comfort.label;
   $('score').textContent = recording ? (snap.scores.overall ?? '—') : '—';
   $('scoreHint').textContent = recording ? `${snap.scores.smooth ?? '—'} · ${snap.scores.braking ?? '—'} · ${snap.scores.shifting ?? '—'}` : 'smooth · brake · shift';
-  // map
-  if (liveMap && snap.fix && recording) {
-    const ll = [snap.fix.lat, snap.fix.lon];
-    const pts = livePath.getLatLngs();
-    const last = pts[pts.length - 1];
-    if (!last || last.lat !== ll[0] || last.lng !== ll[1]) {
-      livePath.addLatLng(ll);
-      if (!liveDot) liveDot = L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: statusColor('good'), fillOpacity: 1 }).addTo(liveMap);
-      liveDot.setLatLng(ll);
-      if (pts.length <= 1) liveMap.setView(ll, 16); else liveMap.panTo(ll, { animate: false });
-    }
-  }
 }
 requestAnimationFrame(frame);
 
@@ -682,11 +682,11 @@ function hazardPin(e) {
   return L.marker([e.lat, e.lon], { icon: L.divIcon({ className: '', html: `<div class="hz-pin ${st}">${label}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) })
     .bindPopup(`<b>${(EV[e.type] || EV.bump).title}</b> · ${esc(e.severity || '')}<br>${esc(describe(e))}<br>${fmtClock(e.t)}<br><a href="https://maps.google.com/?q=${e.lat},${e.lon}" target="_blank" rel="noopener">${e.lat.toFixed(5)}, ${e.lon.toFixed(5)}</a>`);
 }
-function drawHazardLayers(map, ride) {
+function drawHazardLayers(map, ride, route) {
   const roughLines = L.layerGroup(), pins = L.layerGroup(), other = L.layerGroup();
   for (const e of ride.events.filter((x) => x.type === 'rough')) {
-    const seg = ride.track.filter((q) => q.t >= e.t - 1000 && q.t <= (e.endT ?? e.t) + 1000).map((q) => [q.lat, q.lon]);
-    if (seg.length > 1) L.polyline(seg, { color: statusColor(e.severity === 'serious' ? 'serious' : 'warning'), weight: 10, opacity: 0.55, dashArray: '2 10', lineCap: 'round' })
+    const spans = route.map((segment) => segment.filter((q) => q.t >= e.t - 1000 && q.t <= (e.endT ?? e.t) + 1000).map((q) => [q.lat, q.lon])).filter((segment) => segment.length > 1);
+    if (spans.length) L.polyline(spans, { color: statusColor(e.severity === 'serious' ? 'serious' : 'warning'), weight: 10, opacity: 0.55, dashArray: '2 10', lineCap: 'round' })
       .bindPopup(`<b>Rough stretch</b><br>${esc(describe(e))}<br>${fmtClock(e.t)}`).addTo(roughLines);
   }
   const hz = ride.events.filter((x) => x.lat != null && (x.type === 'pothole' || x.type === 'bump'));
@@ -853,14 +853,17 @@ function renderReport(ride) {
 
   // map coloured by ISO comfort class
   if (reportMap) { reportMap.remove(); reportMap = null; }
-  if (L && ride.track.length > 1) {
+  const route = recordedRouteSegments(ride.track, s);
+  if (L && route.length) {
     reportMap = makeMap('reportMap');
     reportMap.addControl(L.control.zoom({ position: 'topright' }));
-    for (let i = 1; i < ride.track.length; i++) {
-      const a = ride.track[i - 1], b = ride.track[i];
-      L.polyline([[a.lat, a.lon], [b.lat, b.lon]], { color: statusColor(comfortClass(b.rough).status), weight: 5, opacity: 0.9 }).addTo(reportMap);
+    for (const segment of route) {
+      for (let i = 1; i < segment.length; i++) {
+        const a = segment[i - 1], b = segment[i];
+        L.polyline([[a.lat, a.lon], [b.lat, b.lon]], { color: statusColor(comfortClass(b.rough).status), weight: 5, opacity: 0.9 }).addTo(reportMap);
+      }
     }
-    drawHazardLayers(reportMap, ride);
+    drawHazardLayers(reportMap, ride, route);
     const legend = L.control({ position: 'bottomleft' });
     legend.onAdd = () => {
       const d = L.DomUtil.create('div', 'card'); d.style.padding = '8px 10px'; d.style.fontSize = '12px';
@@ -872,8 +875,8 @@ function renderReport(ride) {
       return d;
     };
     legend.addTo(reportMap);
-    reportMap.fitBounds(L.latLngBounds(ride.track.map((p) => [p.lat, p.lon])), { padding: [20, 20] });
-  } else $('reportMap').innerHTML = '<p class="empty pad">No GPS track.</p>';
+    reportMap.fitBounds(L.latLngBounds(route.flat().map((p) => [p.lat, p.lon])), { padding: [20, 20] });
+  } else $('reportMap').innerHTML = `<p class="empty pad">${L ? routeEmptyMessage(ride.track || [], s) : 'Map unavailable offline'}.</p>`;
 
   body.querySelector('.actions').addEventListener('click', (e) => {
     const x = e.target.dataset.x; if (!x) return;
@@ -885,8 +888,8 @@ function renderReport(ride) {
       download(`${name}.csv`, [cols.join(','), ...ride.timeline.map((r) => cols.map((c) => (c === 't' ? new Date(r.t).toISOString() : r[c] ?? '')).join(','))].join('\n'), 'text/csv');
     }
     if (x === 'gpx') {
-      const pts = ride.track.map((p) => `<trkpt lat="${p.lat}" lon="${p.lon}">${p.alt != null ? `<ele>${p.alt}</ele>` : ''}<time>${new Date(p.t).toISOString()}</time></trkpt>`).join('');
-      download(`${name}.gpx`, `<?xml version="1.0"?><gpx version="1.1" creator="RideLens" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${name}</name><trkseg>${pts}</trkseg></trk></gpx>`, 'application/gpx+xml');
+      const segments = route.map((segment) => `<trkseg>${segment.map((p) => `<trkpt lat="${p.lat}" lon="${p.lon}">${p.alt != null ? `<ele>${p.alt}</ele>` : ''}<time>${new Date(p.t).toISOString()}</time></trkpt>`).join('')}</trkseg>`).join('');
+      download(`${name}.gpx`, `<?xml version="1.0"?><gpx version="1.1" creator="RideLens" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${name}</name>${segments}</trk></gpx>`, 'application/gpx+xml');
     }
   });
 }

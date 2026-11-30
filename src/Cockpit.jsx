@@ -57,7 +57,7 @@ function Plot({ values, min = 0, max, kind = 'speed' }) {
       const pin = (value) => height - 4 - ((value - min) / (max - min)) * (height - 8);
       const points = values.map((value, i) => [i * width / (values.length - 1), pin(value)]);
       ctx.beginPath();
-      points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+      points.forEach(([x, y, start]) => start ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
       ctx.lineJoin = 'round';
       ctx.lineWidth = 2;
       ctx.strokeStyle = accent;
@@ -85,10 +85,13 @@ function Route({ track, onDetails }) {
     const ctx = canvas.current.getContext('2d');
     const { width, height } = canvas.current;
     ctx.clearRect(0, 0, width, height);
-    if (track.length < 2) return;
-    const lon0 = track[0].lon;
-    const cos = Math.cos(track[0].lat * Math.PI / 180);
-    const xy = track.map(({ lat, lon }) => [(((lon - lon0) + 540) % 360 - 180) * cos, -lat]);
+    if (!track.length) return;
+    const [first] = track[0];
+    const lon0 = first.lon;
+    const cos = Math.cos(first.lat * Math.PI / 180);
+    const xy = track.flatMap((segment) => segment.map(({ lat, lon }, i) => [
+      (((lon - lon0) + 540) % 360 - 180) * cos, -lat, i === 0,
+    ]));
     const xs = xy.map(([x]) => x);
     const ys = xy.map(([, y]) => y);
     const x0 = Math.min(...xs);
@@ -96,9 +99,9 @@ function Route({ track, onDetails }) {
     const dx = Math.max(...xs) - x0;
     const dy = Math.max(...ys) - y0;
     const scale = Math.min((width - 110) / (dx || 1e-9), (height - 94) / (dy || 1e-9));
-    const points = xy.map(([x, y]) => [(x - x0 - dx / 2) * scale + width / 2, (y - y0 - dy / 2) * scale + height / 2]);
+    const points = xy.map(([x, y, start]) => [(x - x0 - dx / 2) * scale + width / 2, (y - y0 - dy / 2) * scale + height / 2, start]);
     ctx.beginPath();
-    points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    points.forEach(([x, y, start]) => start ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
     ctx.lineWidth = 5; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     const css = getComputedStyle(canvas.current);
     const line = css.getPropertyValue('--route-line').trim() || '#c4f585', glow = css.getPropertyValue('--route-glow').trim() || '#8be566';
@@ -109,7 +112,7 @@ function Route({ track, onDetails }) {
   }, [track, skinTick]);
   return <section className="cockpit-route glass" aria-label="Ride route">
     <div className="panel-heading">
-      <div><h2>Ride route</h2><p>{track.length < 2 ? 'Waiting for a recorded GPS track' : 'Recorded GPS trace · north up in flat view'}</p></div>
+      <div><h2>Ride route</h2><p>{!track.length ? 'Waiting for a recorded GPS track' : 'Recorded GPS trace · north up in flat view'}</p></div>
       <div className="route-controls">
         <button className="cockpit-link" onClick={onDetails}>Route map</button>
         <button className="cockpit-control" type="button" aria-label="Toggle route perspective" aria-pressed={angled} onClick={() => setAngled(!angled)}>{angled ? '3D' : 'Flat'}</button>

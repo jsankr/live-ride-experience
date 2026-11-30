@@ -250,6 +250,42 @@ try {
   await page.locator('#historyList .item').first().waitFor();
   assert.deepEqual(errors, []);
 
+  // A parked phone can receive changing coordinates while its speed stays zero.
+  await page.getByRole('navigation', { name: 'RideLens' }).getByRole('button', { name: 'Live', exact: true }).click();
+  await page.getByRole('button', { name: 'Start ride' }).click();
+  await page.evaluate(() => {
+    window.routeReportLabels = [];
+    window.addEventListener('ridelens:cockpit', ({ detail }) => { window.parkedCockpit = detail; });
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+      if (text === 'No movement recorded') window.routeReportLabels.push(args[1]);
+      return fillText.call(this, text, ...args);
+    };
+    window.parkedEnd = Date.now();
+    const start = window.parkedEnd - 60000;
+    for (let i = 0; i <= 60; i++) {
+      window.rideHarness.feedGps(start + i * 1000, {
+        lat: 12.9716 + i * 0.000006, lon: 77.5946 + Math.sin(i) * 0.00007, accuracy: 15, speed: 0,
+      });
+      window.rideHarness.feedImu(start + i * 1000, { x: 0, y: 0, z: 9.81 }, { x: 0, y: 0, z: 0 });
+    }
+  });
+  await page.waitForFunction(() => window.parkedCockpit?.snap.fix?.t === window.parkedEnd);
+  assert.deepEqual(await page.evaluate(() => window.parkedCockpit.route), []);
+  await page.getByText('Waiting for a recorded GPS track').waitFor();
+  await page.locator('#recBtn').click();
+  await page.locator('#rideDoneDialog[open] img.ride-done-img').waitFor();
+  assert.equal(await page.evaluate(() => new Set(window.routeReportLabels).size), 2, 'JPG labels both route and speed as stationary');
+  const [parkedHtml] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('#rideDoneDialog').getByRole('button', { name: 'Save HTML report' }).click(),
+  ]);
+  const parkedReport = await readFile(await parkedHtml.path(), 'utf8');
+  assert.match(parkedReport, /<h2>Route<\/h2><p class="muted">No movement recorded/);
+  assert.doesNotMatch(parkedReport, /<polyline/);
+  await page.locator('#rideDoneDialog').getByRole('button', { name: 'Close' }).click();
+  await page.locator('#reportMap').getByText('No movement recorded').waitFor();
+
   const evidence = await browser.newContext({
     viewport: { width: 390, height: 844 }, geolocation: { latitude: 12.9716, longitude: 77.5946 },
     permissions: ['camera', 'geolocation'], serviceWorkers: 'block', acceptDownloads: true,

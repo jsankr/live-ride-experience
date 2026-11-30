@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rideDetail, detailReportHtml } from '../public/js/ride-detail.js';
+import { createAnalyzer } from '../public/js/analytics.js';
+import { rideDetail, detailReportHtml, recordedRouteSegments } from '../public/js/ride-detail.js';
 
 // Shaped like a tester's ride (29 Nov): 12 min parked, then the phone locked for 2 h while the
 // bike travelled ~95 km. Synthetic coordinates, no real track.
@@ -31,7 +32,7 @@ test('a parked ride with a long pause is reported as unrecorded, not as a perfec
   assert.equal(d.coveragePct, 4);
   assert.ok(d.unrecordedKm > 90 && d.unrecordedKm < 100, `unrecorded ${d.unrecordedKm} km`);
   assert.equal(d.avgKmh, null); assert.equal(d.maxKmh, null);
-  assert.equal(d.segments.length, 3, 'route split at both pauses');
+  assert.deepEqual(d.segments, [], 'old stationary fixes do not become a measured route');
   assert.ok(d.notes.some((n) => /Recorded 5 min of 2 h 17 min/.test(n)), d.notes.join('\n'));
   assert.ok(d.notes.some((n) => /at least 9\d km/.test(n)));
   assert.ok(d.notes.some((n) => /Not scored/.test(n)));
@@ -45,7 +46,8 @@ test('the HTML report shows "—" for what was not measured and lists every even
   assert.match(html, /No OBD-II adapter connected/);
   assert.match(html, /TN11AB1234/); assert.doesNotMatch(html, /KA01/, 'dismissed reports left out');
   assert.match(html, /Fall alert/);
-  assert.match(html, /stroke-dasharray="6 6"/, 'paused part of the route drawn dashed');
+  assert.match(html, /<h2>Route<\/h2><p class="muted">No movement recorded/);
+  assert.doesNotMatch(html, /<polyline/);
   assert.doesNotMatch(html, /undefined|NaN/);
 });
 
@@ -59,4 +61,30 @@ test('a normal ride keeps its score and full coverage', () => {
   assert.equal(d.counts.potholes, 1); assert.ok(d.engine); assert.equal(d.notes.length, 0);
   assert.ok(d.speed.length <= 240);
   assert.doesNotMatch(detailReportHtml(d), /undefined|NaN/);
+});
+
+test('stationary GPS drift is suppressed before and after measured movement', () => {
+  const analyzer = createAnalyzer();
+  const fix = (i, north, speed) => analyzer.pushGps(T0 + i * 1000, {
+    lat: 12 + north / 111320, lon: 79, accuracy: 10, speed,
+  });
+  for (let i = 0; i < 60; i++) fix(i, i % 4 * 5, 0);
+  assert.equal(analyzer.summary().distanceKm, 0);
+  assert.ok(analyzer.track[0].lat !== analyzer.track[1].lat, 'the raw fixes drift');
+  assert.deepEqual(recordedRouteSegments(analyzer.track), []);
+  assert.match(detailReportHtml(rideDetail({ track: analyzer.track, summary: analyzer.summary() })), /<h2>Route<\/h2><p class="muted">No movement recorded/);
+
+  for (let i = 60; i < 80; i++) fix(i, (i - 59) * 10, 10);
+  for (let i = 80; i < 100; i++) fix(i, 200 + i % 4 * 5, 0);
+  const segments = recordedRouteSegments(analyzer.track, analyzer.summary());
+  assert.equal(segments.length, 1);
+  assert.ok(segments[0][0].t >= T0 + 60000);
+  assert.equal(segments[0].at(-1).t, T0 + 79000);
+});
+
+test('a recording gap between moving segments stays dashed in the detailed report', () => {
+  const track = [0, 1, 90, 91].map((n) => ({ t: T0 + n * 1000, lat: 12 + n / 10000, lon: 79, v: 40 }));
+  const detail = rideDetail({ track, summary: { distanceKm: 0.02 } });
+  assert.deepEqual(detail.segments, [track.slice(0, 2), track.slice(2)]);
+  assert.match(detailReportHtml(detail), /stroke-dasharray="6 6"/);
 });

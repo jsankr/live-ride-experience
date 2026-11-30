@@ -34,6 +34,32 @@ function thin(points, n, key) {
   return out;
 }
 
+// Each point describes the distance accepted by the GPS motion filter since the prior
+// sample. Older rides only stored speed, so use that where distance was recorded.
+export function recordedRouteSegments(track = [], summary) {
+  if (summary?.distanceKm === 0 && !track.some((p) => p.gpsStepM > 0)) return [];
+  const segments = [];
+  let prev, segment;
+  for (const point of track) {
+    if (!Number.isFinite(point.lat) || !Number.isFinite(point.lon)) {
+      prev = segment = undefined;
+      continue;
+    }
+    const moved = point.gpsStepM == null ? point.v == null || point.v > 0 : point.gpsStepM > 0;
+    if (prev && moved && !point.gpsJump && point.t - prev.t <= GAP_MS) {
+      if (!segment) { segment = [prev]; segments.push(segment); }
+      segment.push(point);
+    } else segment = undefined;
+    prev = point;
+  }
+  return segments;
+}
+
+export function routeEmptyMessage(track, summary) {
+  return track.length >= 2 && summary?.distanceKm === 0
+    ? 'No movement recorded' : 'Not enough GPS fixes to draw the route';
+}
+
 export function rideDetail(ride, wrongSide = []) {
   const s = ride.summary || {}, events = [...(ride.events || [])].sort((a, b) => a.t - b.t);
   const track = (ride.track || []).filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon));
@@ -45,19 +71,18 @@ export function rideDetail(ride, wrongSide = []) {
   const recordedMs = wallMs - pausedMs;
   // distance between consecutive fixes that straddle a pause: the bike moved but nothing was measured
   let unrecordedKm = 0;
-  const segments = [];
-  let seg = [];
-  for (let i = 0; i < track.length; i++) {
+  const segments = recordedRouteSegments(ride.track, s);
+  const pauses = [];
+  for (let i = 1; i < track.length; i++) {
     const p = track[i], q = track[i - 1];
-    if (q && p.t - q.t > GAP_MS) {
+    if (p.t - q.t > GAP_MS) {
       const d = haversine(q.lat, q.lon, p.lat, p.lon) / 1000;
-      if (d > 0.2) unrecordedKm += d;
-      if (seg.length) segments.push(seg);
-      seg = [];
+      if (d > 0.2) { unrecordedKm += d; pauses.push([q, p]); }
     }
-    seg.push(p);
   }
-  if (seg.length) segments.push(seg);
+  // Draw pause estimates only between actual route points, never around a parked trace.
+  const endpoints = new Set(segments.flat());
+  const jumps = pauses.filter(([a, b]) => endpoints.has(a) && endpoints.has(b));
 
   const km = s.distanceKm || 0;
   const scored = s.scores?.overall != null && km >= MIN_SCORE_KM;
@@ -98,8 +123,9 @@ export function rideDetail(ride, wrongSide = []) {
     roughness: km > 0 ? s.avgRoughness ?? null : null, mountShake: s.mountShake ?? null,
     score: scored ? { overall: s.scores.overall, smooth: s.scores.smooth, braking: s.scores.braking, shifting: s.scores.shifting } : null,
     engine: obd ? { maxCoolant: s.maxCoolant ?? null, shifts: s.shifts ?? 0, clutchPct: s.clutchPct ?? null, avgShiftMs: s.scores?.avgShiftMs ?? null, gears: (s.gearRatios || []).length } : null,
-    counts, wrong, notes, segments, speed, elev, hazards,
-    start: track[0] || null, end: track.at(-1) || null,
+    counts, wrong, notes, segments, jumps, speed, elev, hazards,
+    routeMessage: routeEmptyMessage(track, s),
+    start: segments[0]?.[0] || null, end: segments.at(-1)?.at(-1) || null,
   };
 }
 
@@ -122,14 +148,14 @@ const COLOR = { pothole: '#c62828', bump: '#b26a00', rough: '#8a5a00', brake: '#
 
 function routeSvg(d) {
   const pts = d.segments.flat();
-  if (pts.length < 2) return '<p class="muted">Not enough GPS fixes to draw the route.</p>';
+  if (pts.length < 2) return `<p class="muted">${d.routeMessage}.</p>`;
   const lat0 = pts.reduce((a, p) => a + p.lat, 0) / pts.length, kx = Math.cos(lat0 * Math.PI / 180);
   const xs = pts.map((p) => p.lon * kx), ys = pts.map((p) => p.lat);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const W = 800, H = 460, pad = 26, span = Math.max(x1 - x0, ((y1 - y0) * W) / H, 1e-4), k = (W - 2 * pad) / span;
   const P = (lat, lon) => [(W / 2 + (lon * kx - (x0 + x1) / 2) * k).toFixed(1), (H / 2 - (lat - (y0 + y1) / 2) * k).toFixed(1)];
   const lines = d.segments.map((sg) => `<polyline points="${sg.map((p) => P(p.lat, p.lon).join(',')).join(' ')}" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>`).join('');
-  const jumps = d.segments.slice(1).map((sg, i) => { const a = d.segments[i].at(-1), b = sg[0]; const [ax, ay] = P(a.lat, a.lon), [bx, by] = P(b.lat, b.lon); return `<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="var(--muted)" stroke-width="2" stroke-dasharray="6 6"><title>Not recorded</title></line>`; }).join('');
+  const jumps = d.jumps.map(([a, b]) => { const [ax, ay] = P(a.lat, a.lon), [bx, by] = P(b.lat, b.lon); return `<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="var(--muted)" stroke-width="2" stroke-dasharray="6 6"><title>Not recorded</title></line>`; }).join('');
   const dots = d.hazards.filter((e) => Number.isFinite(e.lat)).map((e) => { const [x, y] = P(e.lat, e.lon); return `<circle cx="${x}" cy="${y}" r="6" fill="${COLOR[e.type] || '#555'}" stroke="#fff" stroke-width="1.5"><title>${esc(LABEL[e.type] || e.type)} ${fmtT(e.t)}</title></circle>`; }).join('');
   const [sx, sy] = P(d.start.lat, d.start.lon), [ex, ey] = P(d.end.lat, d.end.lon);
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Route: solid where recorded, dashed where recording was paused">${jumps}${lines}${dots}<circle cx="${sx}" cy="${sy}" r="8" fill="#2e7d32" stroke="#fff" stroke-width="2"/><circle cx="${ex}" cy="${ey}" r="8" fill="#14191f" stroke="#fff" stroke-width="2"/></svg>
@@ -239,7 +265,7 @@ export async function detailReportJpeg(d, { quality = 0.9 } = {}) {
     const iw = W - 2 * P - 80, ih = RH - 80, span = Math.max(x1 - x0, ((y1 - y0) * iw) / ih, 1e-4), k = iw / span;
     const Pt = (p) => [W / 2 + (p.lon * kx - (x0 + x1) / 2) * k, y + RH / 2 - (p.lat - (y0 + y1) / 2) * k];
     x.setLineDash([14, 14]); x.strokeStyle = MUTED; x.lineWidth = 4;
-    d.segments.slice(1).forEach((sg, i) => { const a = Pt(d.segments[i].at(-1)), b = Pt(sg[0]); x.beginPath(); x.moveTo(...a); x.lineTo(...b); x.stroke(); });
+    d.jumps.forEach(([from, to]) => { const a = Pt(from), b = Pt(to); x.beginPath(); x.moveTo(...a); x.lineTo(...b); x.stroke(); });
     x.setLineDash([]); x.strokeStyle = ACC; x.lineWidth = 8; x.lineJoin = 'round'; x.lineCap = 'round';
     x.shadowColor = 'rgba(62,214,160,.6)'; x.shadowBlur = 18;
     for (const sg of d.segments) { x.beginPath(); sg.forEach((p, i) => (i ? x.lineTo(...Pt(p)) : x.moveTo(...Pt(p)))); if (sg.length === 1) x.lineTo(...Pt(sg[0])); x.stroke(); }
@@ -247,7 +273,7 @@ export async function detailReportJpeg(d, { quality = 0.9 } = {}) {
     for (const e of d.hazards) if (Number.isFinite(e.lat)) { const [hx, hy] = Pt(e); x.beginPath(); x.arc(hx, hy, 9, 0, 7); x.fillStyle = COLOR[e.type] === '#000' ? '#fff' : COLOR[e.type] || '#888'; x.fill(); }
     const dot = (p, fill) => { const [px, py] = Pt(p); x.beginPath(); x.arc(px, py, 14, 0, 7); x.fillStyle = fill; x.fill(); x.lineWidth = 4; x.strokeStyle = '#fff'; x.stroke(); };
     dot(d.start, '#2e9d4f'); dot(d.end, '#111');
-  } else { font(30, 500); x.fillStyle = MUTED; x.fillText('Not enough GPS fixes to draw the route', P + 40, y + RH / 2); }
+  } else { font(30, 500); x.fillStyle = MUTED; x.fillText(d.routeMessage, P + 40, y + RH / 2); }
   y += RH + 36;
 
   // speed chart
