@@ -244,10 +244,10 @@ export async function detailReportJpeg(d, { quality = 0.9 } = {}) {
   };
   const noteLines = notes.map((n) => wrapLines(n, W - 2 * P - 40));
   const notesH = noteLines.reduce((a, l) => a + l.length * 40 + 30, 0);
-  const H = 1880 + notesH;
+  const H = 1880 + notesH + 1880;
   c.width = W; c.height = H;
   const x = c.getContext('2d');
-  const BG = '#0d1216', CARD = '#151d25', LINE = '#26313b', FG = '#eef2f6', MUTED = '#9aa5b1', ACC = '#3ed6a0', WARN = '#f0a63a';
+  const BG = '#090f21', CARD = '#1b2944', LINE = '#344564', FG = '#eef4ff', MUTED = '#b3c5e5', ACC = '#70d9ff', WARN = '#ffd078';
   const font = (px, w = 600) => { x.font = `${w} ${px}px system-ui, -apple-system, "Segoe UI", sans-serif`; };
   const rr = (X, Y, w, h, r, fill) => { x.beginPath(); x.roundRect ? x.roundRect(X, Y, w, h, r) : x.rect(X, Y, w, h); x.fillStyle = fill; x.fill(); };
   x.fillStyle = BG; x.fillRect(0, 0, W, H);
@@ -255,7 +255,7 @@ export async function detailReportJpeg(d, { quality = 0.9 } = {}) {
   x.fillStyle = g; x.fillRect(0, 0, W, 800);
   let y = P + 40;
   font(36, 800); x.fillStyle = ACC; x.fillText('RideLens', P, y);
-  font(30, 500); x.fillStyle = MUTED; x.textAlign = 'right'; x.fillText('Ride report', W - P, y); x.textAlign = 'left';
+  font(30, 500); x.fillStyle = MUTED; x.textAlign = 'right'; x.fillText('Ride report analysis', W - P, y); x.textAlign = 'left';
   y += 70; font(46, 800); x.fillStyle = FG; x.fillText(fmtDT(d.startT), P, y);
   y += 46; font(30, 500); x.fillStyle = MUTED; x.fillText(`${fmtT(d.startT)} → ${fmtT(d.endT)} · ${fmtDur(d.wallMs)}`, P, y);
 
@@ -317,6 +317,47 @@ export async function detailReportJpeg(d, { quality = 0.9 } = {}) {
     rr(X, Y, tw, 120, 22, CARD); font(48, 800); x.fillStyle = FG; x.fillText(String(v), X + 24, Y + 62); font(24, 500); x.fillStyle = MUTED; x.fillText(l, X + 24, Y + 100);
   });
   y += 3 * 140 + 10;
+
+  // Detailed infographic panels, shared by the closure preview and gallery export.
+  const events = d.hazards;
+  const types = [['Potholes', c2.potholes], ['Speed breakers', c2.breakers], ['Small bumps', c2.smallBumps], ['Rough stretches', c2.rough], ['Hard brakes', c2.hardBrakes], ['Hard accelerations', c2.hardAccels], ['Crash / fall alerts', c2.crashes+c2.falls]];
+  const severityKeys = ['critical','severe','serious','moderate','warning','minor'];
+  const severity = [...severityKeys.map(k=>[k,events.filter(e=>e.severity===k).length]), ['Other',events.filter(e=>!severityKeys.includes(e.severity)).length]];
+  const colors = ['#ff718f','#ffb768','#e3dc79','#fa9b62','#9a84ff','#64c7ff','#f476c7'];
+  const panel = (title, pairs, height) => {
+    rr(P,y,W-2*P,height,26,CARD);
+    font(32,800); x.fillStyle=FG; x.fillText(title,P+28,y+48);
+    const max=Math.max(1,...pairs.map(p=>p[1]));
+    pairs.forEach(([label,n],i)=>{
+      const yy=y+83+i*42;
+      font(25,500); x.fillStyle=MUTED; x.fillText(label,P+28,yy+22);
+      rr(P+350,yy+4,480,18,9,LINE);
+      if(n>0) rr(P+350,yy+4,480*n/max,18,9,colors[i%colors.length]);
+      font(25,800); x.fillStyle=FG; x.textAlign='right'; x.fillText(String(n),W-P-28,yy+22); x.textAlign='left';
+    });
+    y+=height+24;
+  };
+  panel('Event overview • '+events.length+' recorded',types,390);
+  panel('Severity distribution',severity,390);
+  const minutes=new Map();
+  for(const e of events) if(Number.isFinite(e.t)){const k=Math.floor(e.t/60000)*60000;minutes.set(k,(minutes.get(k)||0)+1);}
+  const hot=[...minutes].sort((a,b)=>b[1]-a[1]||a[0]-b[0]).slice(0,5).map(([t,n])=>[fmtT(t),n]);
+  panel('Peak activity minutes',hot.length?hot:[['No events',0]],310);
+  const impacts=events.filter(e=>e.type==='pothole'&&Number.isFinite(e.p2pG));
+  const rough=events.filter(e=>e.type==='rough'&&Number.isFinite(e.lengthM));
+  const brake=events.filter(e=>e.type==='brake'&&Number.isFinite(e.peakG));
+  const accel=events.filter(e=>e.type==='accel'&&Number.isFinite(e.peakG));
+  const mean=(arr,key)=>arr.length?num(arr.reduce((a,e)=>a+e[key],0)/arr.length,2)+' g':'—';
+  const metrics=[['Potholes / km',d.km>0?num(c2.potholes/d.km,2):'—'],['Peak pothole',impacts.length?num(impacts.reduce((a,e)=>Math.max(a,e.p2pG),0),2)+' g':'—'],['Logged rough length',rough.length?num(rough.reduce((a,e)=>a+e.lengthM,0))+' m':'—'],['Mean hard brake',mean(brake,'peakG')],['Mean hard accel.',mean(accel,'peakG')],['Mount shake',d.mountShake!=null?num(d.mountShake,2)+' m/s²':'—'],['Roughness',d.roughness!=null?num(d.roughness,2)+' m/s²':'—'],['Smoothness',d.score?.smooth??'—'],['Braking score',d.score?.braking??'—'],['Plate read',d.wrong.withPlate],['Likely no helmet',d.wrong.noHelmet],['Moving time',d.movingMs!=null?fmtDur(d.movingMs):'—']];
+  font(32,800); x.fillStyle=FG; x.fillText('Road, riding & safety indicators',P,y+38); y+=64;
+  metrics.forEach(([label,value],i)=>{
+    const X=P+(i%3)*(tw+20),Y=y+Math.floor(i/3)*130;
+    rr(X,Y,tw,114,20,CARD);font(33,800);x.fillStyle=ACC;x.fillText(String(value),X+20,Y+48,tw-40);
+    font(23,500);x.fillStyle=MUTED;x.fillText(label,X+20,Y+87,tw-40);
+  });
+  y+=520;
+  font(25,600);x.fillStyle=WARN;x.fillText('Data reliability • alerts are unconfirmed sensor estimates.',P,y+28,W-2*P);y+=46;
+  font(24,500);x.fillStyle=MUTED;x.fillText('Logged rough segments may overlap. Missing data is shown as —.',P,y+24,W-2*P);y+=48;
 
   // notes
   for (const lines of noteLines) {
