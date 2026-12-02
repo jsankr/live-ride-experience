@@ -38,12 +38,26 @@ export const DEFAULTS = {
   bumpClimbG: 0.15,         // breaker: the front wheel's climb before the crest, at least this (g, 100 ms mean)...
   bumpClimbMs: 450,         // ...within this long before the crest unload
   bumpMaxKmh: 30,           // ...and taken no faster than this (nobody crosses a breaker at 55)
+  bumpMaxSlowedKmh: 42,     // ...or this, when the rider visibly slowed for it (Chennai riders take humps at 30-40)
   smallBumpRearK: 0.5,      // small bump taken at speed: rear wheel's hit at least this × the front's...
   smallBumpProminence: 6,   // ...and the front hit this many × the road's background vibration
   potholeMinSpeed: 3,       // m/s
   impactMinGapM: 10,        // at most one pothole/bump per this distance
   wheelbaseM: 1.45,         // front then rear wheel hit the same spot this far apart (T120 ≈ 1.45 m)
   requireRearHit: true,     // confirm every pothole/breaker by the rear wheel's repeat hit
+  // Brake dive (2 Dec 08:13 ride: 11 of 104 'potholes' sat on a hard brake): at the squeeze and
+  // the release the fork dives / springs back. On a handlebar mount the bars drop, the fork stops
+  // them and rings at ~7 Hz - dip, slam and a 'repeat', which is a pothole's shape.
+  brakeEdgeG: 0.3,          // a squeeze / release is |longitudinal| crossing this (g; a gentle slow-down for a breaker stays under)...
+  brakeHoldMs: 200,         // ...held at least this long (a lever, not a jolt)...
+  brakeEdgeBeforeMs: 150,   // ...from this long before the jolt (the dive follows the lever within ~100 ms)...
+  brakeEdgeAfterMs: 250,    // ...to this long after it (the smoothed signal lags a release by ~110 ms)
+  // Rumble strips / multi-hump breakers: 4-6 bars a few metres apart. The 10 m de-duplication
+  // let every 3rd-4th bar through as a 'pothole' (08:31:59-08:32:02: four in 3 s, 11-12 m apart).
+  stripMinPeaks: 5,         // separate compression peaks (front + rear of >= 3 bars) in one impact window
+  stripAmpRatio: 2.2,       // ...of similar height (tallest / smallest)
+  impactLookMs: 700,        // look this far past a hit (was 400: too short to see a strip's further bars at 50+ km/h)
+  stripHoldMs: 2500,        // further hits of the same strip within this are swallowed
   roughCount: 3,            // this many unexplained jolts within roughWindowMs = a rough stretch
   roughWindowMs: 10000,
   hardBrake: 0.35 * G,      // m/s^2
@@ -145,7 +159,8 @@ export function createAnalyzer(options = {}) {
     fix: null, lastTrackT: 0, trackDistance: 0, trackJump: false, distance: 0, alt: null, altRef: null, ascent: 0, descent: 0,
     minAlt: Infinity, maxAlt: -Infinity,
     // events
-    events: [], pendingImpact: null, lastImpactT: 0,
+    events: [], pendingImpact: null, lastImpactT: 0, longEdges: [], longHeldSince: null, longHeldLogged: false, stripUntil: 0,
+    rejected: { brakeDive: 0, strip: 0 },
     longEvent: null,
     // obd
     obd: {}, obdT: 0, ratioBuf: [], gears: [], gear: null, engaged: false,
@@ -261,6 +276,17 @@ export function createAnalyzer(options = {}) {
     }
     s.longRaw = longRaw;
     s.long = ema(s.long, longRaw, dt, cfg.longTau);
+    { // brake squeeze / release and throttle snaps, only when held (a pothole's own jolt leaks
+      // into this channel for a few tens of ms and must not count as its own 'brake')
+      const th = cfg.brakeEdgeG * G, a1 = s.long, on = Math.abs(a1) >= th;
+      if (on && s.longHeldSince == null) s.longHeldSince = t;
+      if (on && t - s.longHeldSince >= cfg.brakeHoldMs && !s.longHeldLogged) { s.longEdges.push(s.longHeldSince); s.longHeldLogged = true; }
+      if (!on && s.longHeldSince != null) {
+        if (s.longHeldLogged) s.longEdges.push(t); // the release
+        s.longHeldSince = null; s.longHeldLogged = false;
+      }
+      while (s.longEdges.length && t - s.longEdges[0] > 5000) s.longEdges.shift();
+    }
     if (s.prevLong != null) {
       const j = (s.long - s.prevLong) / dt;
       s.jerk = ema(s.jerk, j, dt, cfg.jerkTau);
@@ -368,7 +394,7 @@ export function createAnalyzer(options = {}) {
     // wait long enough to also see the rear wheel reach the same spot
     const rearMs = (cfg.wheelbaseM / Math.max(s.speed, 1)) * 1000;
     s.pendingImpact = {
-      t, bg, rearMs, deadline: t + Math.min(1500, Math.max(400, rearMs * 1.35 + 250)),
+      t, bg, rearMs, deadline: t + Math.min(1500, Math.max(cfg.impactLookMs, rearMs * 1.35 + 250)),
       samples: s.vertBuf.filter((b) => t - b.t <= 700).map((b) => ({ t: b.t, v: b.v })),
     };
   }
@@ -433,6 +459,9 @@ export function createAnalyzer(options = {}) {
       }
     }
     const climbed = climb >= Math.max(cfg.bumpClimbG * G, bg);
+    // the climb is a 100 ms mean, which already averages a loose mount's buzz away; the RMS
+    // background does not, so on a shaky mount it hid real climbs (2 Dec ride: 1.41 m/s^2 shake)
+    const climbedLoose = climb >= Math.max(cfg.bumpClimbG * G, 0.5 * bg);
     // compression first: how long the compression lasted (a ramp takes time to climb; a sharp
     // ridge or rut does not) and whether the rider slowed for it
     let dur = 0;
@@ -445,16 +474,53 @@ export function createAnalyzer(options = {}) {
     // the rear wheel's hit on a bump is a compression too (a random jolt is either sign)
     const rearK = (rear.length ? Math.max(...rear.map((x) => x.v)) : 0) / Math.max(maxV, 1e-6);
     let kind = null;
-    if (dip) kind = slowFor && climbed && nowKmh <= cfg.bumpMaxKmh && quiet ? 'bump' : climbed && climb >= 2.5 * Math.max(cfg.bumpClimbG * G, bg) ? null : 'pothole';
+    // (a loose mount makes 'quiet' rare: a real slow-down for the hump is evidence enough)
+    const breakerLike = (slowFor && climbed && nowKmh <= cfg.bumpMaxKmh && quiet) || (slowed && climbedLoose && !onRough && nowKmh <= cfg.bumpMaxSlowedKmh);
+    if (dip) kind = breakerLike ? 'bump' : climbed && climb >= 2.5 * Math.max(cfg.bumpClimbG * G, bg) ? null : 'pothole';
     // (after recent jolts the old, stricter 80 ms: random jolts there are 30-60 ms long)
     else if (slowFor && dur >= (quiet ? cfg.bumpMinMs : 80)) kind = 'bump';
     // a small hump, raised joint or rumble strip taken without slowing: a clean compression on
     // level road, repeated by the rear wheel about as hard (random jolts do not repeat on cue)
     else if (quiet && rearHit && rearK >= cfg.smallBumpRearK && rearK <= 1 / cfg.smallBumpRearK && prominence >= cfg.smallBumpProminence) kind = 'bump';
+    // a rumble strip / set of humps: many compressions of about the same height in one window
+    // separate peaks: the signal must fall back below half the bar between two of them
+    // (noise splits one slam into several local maxima)
+    const peaks = [];
+    const peakMin = Math.max(0.45 * maxV, 3 * bg);
+    let armed = true, cur = null;
+    for (const x of all) {
+      if (x.v >= peakMin) { if (armed) { cur = { ...x }; peaks.push(cur); armed = false; } else if (x.v > cur.v) Object.assign(cur, x); }
+      else if (x.v < 0.5 * peakMin) armed = true;
+    }
+    const ampRatio = peaks.length ? Math.max(...peaks.map((x) => x.v)) / Math.min(...peaks.map((x) => x.v)) : Infinity;
+    const strip = peaks.length >= cfg.stripMinPeaks && ampRatio <= cfg.stripAmpRatio;
+    if (p.t < s.stripUntil) { // the rest of a strip already logged
+      s.stripUntil = p.t + cfg.stripHoldMs; s.rejected.strip++;
+      cfg.onClassify?.({ t: p.t, kind: null, reason: 'strip-continues', kmh: nowKmh });
+      return;
+    }
+    if (strip && kind !== 'bump') { kind = 'bump'; s.stripUntil = p.t + cfg.stripHoldMs; }
+    // fork dive at a brake squeeze / release (or a throttle snap): not the road
+    const edge = s.longEdges.some((e) => e >= p.t - cfg.brakeEdgeBeforeMs && e <= p.t + cfg.brakeEdgeAfterMs);
+    // (a hump that climbed first, or a strip, is still the road; a bare jolt at the lever is not)
+    if (edge && (kind === 'pothole' || (kind === 'bump' && !climbed && !strip))) {
+      s.rejected.brakeDive++;
+      cfg.onClassify?.({ t: p.t, kind: null, reason: 'brake-dive', maxG: maxV / G, prominence, kmh: nowKmh });
+      return; // explained by the brakes: not a pothole, and not evidence of a rough road either
+    }
     const shape = kind;
     // on a rough stretch, the shape alone is not enough: require the rear-wheel repeat
-    if (kind && !rearHit && (onRough || cfg.requireRearHit)) kind = null;
-    if (kind === 'pothole' && onRough && maxV / G < 1.25 * joltMax) kind = null; // breakers have slow-down + duration instead
+    if (kind && !rearHit && !strip && (onRough || cfg.requireRearHit)) kind = null;
+    if (kind === 'pothole' && onRough && maxV / G < 1.25 * joltMax) kind = null;
+    if (strip && kind === 'bump') s.stripUntil = p.t + cfg.stripHoldMs;
+    // the next bar of a run of bumps: the previous bar's rebound dips just before this bar's
+    // compression, which is a pothole's dip-then-slam. Same height, right after a bump: same run.
+    const lb = s.lastBump;
+    if (kind === 'pothole' && lb && p.t - lb.t <= cfg.stripHoldMs && maxV <= 2 * lb.maxV) {
+      lb.t = p.t; s.rejected.strip++;
+      cfg.onClassify?.({ t: p.t, kind: null, reason: 'bump-run', kmh: nowKmh });
+      return;
+    } // breakers have slow-down + duration instead
     cfg.onClassify?.({ t: p.t, minBeforeG: minBefore / G, maxG: maxV / G, bgG: bg / G, dip, climbG: climb / G, shape, kind, rearHit, rearK, onRough, kmh: nowKmh, before, slowed, dur, p2pG, prominence });
     if (!kind) { unexplained(); return; }
     if (s.lastImpactPos && s.fix) {
@@ -462,10 +528,11 @@ export function createAnalyzer(options = {}) {
       if (d < cfg.impactMinGapM && p.t - s.lastImpactT < 10000) return;
     }
     s.lastImpactT = p.t;
+    s.lastBump = kind === 'bump' ? { t: p.t, maxV } : null;
     if (s.fix) s.lastImpactPos = { lat: s.fix.lat, lon: s.fix.lon };
     const severity = p2pG < 1.2 ? 'minor' : p2pG < 2.0 ? 'moderate' : 'severe';
     // breaker: the rider slowed for it; small: a hump, joint or strip taken at speed
-    emit(kind, p.t, { severity, ...(kind === 'bump' ? { form: slowFor && nowKmh <= cfg.bumpMaxKmh ? 'breaker' : 'small' } : {}), peakG: +(Math.max(-minV, maxV) / G).toFixed(2), p2pG: +p2pG.toFixed(2), prominence: +prominence.toFixed(1) });
+    emit(kind, p.t, { severity, ...(kind === 'bump' ? { form: strip ? 'strip' : (slowFor && nowKmh <= cfg.bumpMaxKmh) || (dip && breakerLike) ? 'breaker' : 'small' } : {}), peakG: +(Math.max(-minV, maxV) / G).toFixed(2), p2pG: +p2pG.toFixed(2), prominence: +prominence.toFixed(1) });
   }
 
   function closeRoughPatch(t) {
@@ -738,6 +805,7 @@ export function createAnalyzer(options = {}) {
       maxLeanLeft: +Math.abs(s.maxLeanL).toFixed(1), maxLeanRight: +s.maxLeanR.toFixed(1),
       peakG: +s.peakG.toFixed(2),
       potholes: count('pothole'), bumps: count('bump'), roughStretches: count('rough'), hardBrakes: count('brake'),
+      rumbleStrips: s.events.filter((e) => e.type === 'bump' && e.form === 'strip').length, rejectedBrakeDives: s.rejected.brakeDive,
       hardAccels: count('accel'), shifts: s.shifts.length,
       clutchPct: s.movingMs ? +((s.clutchMs / s.movingMs) * 100).toFixed(1) : null,
       gearRatios: [...s.gears].sort((a, b) => b.ratio - a.ratio).map((g) => +g.ratio.toFixed(1)),
@@ -762,6 +830,7 @@ export function createAnalyzer(options = {}) {
     get shifts() { return s.shifts; },
     get gears() { return [...s.gears].sort((a, b) => b.ratio - a.ratio); },
     get mount() { return { up: s.up, fwd: s.fwd, fwdWeight: s.fwdWeight }; },
+    get rejected() { return { ...s.rejected }; },
     onEvent(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   };
 }

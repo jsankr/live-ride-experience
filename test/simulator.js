@@ -16,7 +16,7 @@ function rng(seed) { // mulberry32
   };
 }
 
-export function createSimulator({ startT = null, seed = 7, startLat = 12.9716, startLon = 77.5946, mountTiltDeg = 25, roughRoads = false, breakers = 'box', smallBumps = false, burst = 1, onImu: emitImu, onGps, onObd } = {}) {
+export function createSimulator({ startT = null, seed = 7, startLat = 12.9716, startLon = 77.5946, mountTiltDeg = 25, roughRoads = false, breakers = 'box', smallBumps = false, burst = 1, mountShake = 0, brakeDive = false, rumbleStrips = false, breakerRate = 0.3, onImu: emitImu, onGps, onObd } = {}) {
   const rand = rng(seed);
   // burst > 1: deliver motion samples the way a busy browser page does (27 Nov 12:50 ride):
   // `burst` samples at a time, all stamped with the delivery time of the last one
@@ -49,11 +49,11 @@ export function createSimulator({ startT = null, seed = 7, startLat = 12.9716, s
     heading: 30, yaw: 0, yawUntil: 0, lean: 0,
     lat: startLat, lon: startLon, alt: 920,
     target: 0, targetUntil: 0, hardBrakeUntil: 0,
-    impacts: [], nextImpact: 0, bumpAt: 0, jolts: [], nextJolt: 0, roughStretch: false,
+    impacts: [], dives: [], nextImpact: 0, bumpAt: 0, jolts: [], nextJolt: 0, roughStretch: false,
     roughness: 0.4, roughUntil: 0,
     lastGps: 0, lastObd: 0, lastSlow: 0, coolant: 70,
   };
-  const truth = { potholes: 0, bumps: 0, smallBumps: 0, roughStretches: 0, roughJolts: 0, hardBrakes: 0, shifts: 0, upshifts: 0, downshifts: 0, shiftMs: [], maxLean: 0 };
+  const truth = { potholes: 0, bumps: 0, smallBumps: 0, strips: 0, dives: 0, roughStretches: 0, roughJolts: 0, hardBrakes: 0, shifts: 0, upshifts: 0, downshifts: 0, shiftMs: [], maxLean: 0 };
 
   function plan() {
     const opts = [25, 35, 45, 55, 65, 75, 85, 40, 30, 0];
@@ -63,6 +63,10 @@ export function createSimulator({ startT = null, seed = 7, startLat = 12.9716, s
       st.hardBrakeUntil = st.t + 900 + rand() * 600;
       st.target = 8 / 3.6;
       truth.hardBrakes++;
+      // the fork dives at the squeeze and springs back at the release: on a handlebar mount the
+      // bars drop (a dip), the fork stops them (a compression), then rings at ~7 Hz - the same
+      // order (dip, then slam, then a repeat) as a pothole and its rear-wheel hit
+      if (brakeDive) { st.dives.push({ t0: st.t, k: 0.8 + rand() * 0.5 }, { t0: st.hardBrakeUntil, k: -(0.5 + rand() * 0.3) }); truth.dives++; }
     }
   }
 
@@ -135,7 +139,15 @@ export function createSimulator({ startT = null, seed = 7, startLat = 12.9716, s
         const sev = 0.8 + rand() * 0.4;
         st.impacts.push({ t0: t, kind: 'small', sev }, { t0: t + (WHEELBASE / st.v) * 1000, kind: 'small', sev: sev * 0.8 });
         truth.smallBumps++;
-      } else if (rand() < 0.7) {
+      } else if (rumbleStrips && st.v > 8 && rand() < 0.35) {
+        // a rumble strip (a set of 4-6 raised bars ~3 m apart before a junction), taken at speed
+        const n = 4 + Math.floor(rand() * 3), gap = 2.5 + rand() * 1.5, sev = 0.9 + rand() * 0.4;
+        for (let k = 0; k < n; k++) {
+          const t0 = t + (k * gap / st.v) * 1000;
+          st.impacts.push({ t0, kind: 'small', sev: sev * (0.9 + rand() * 0.2) }, { t0: t0 + (WHEELBASE / st.v) * 1000, kind: 'small', sev: sev * 0.8 });
+        }
+        truth.strips++;
+      } else if (rand() < 1 - breakerRate) {
         const sev = 1.0 + rand() * 0.8;
         st.impacts.push({ t0: t, kind: 'pothole', sev }, { t0: t + (WHEELBASE / st.v) * 1000, kind: 'pothole', sev: sev * 0.7 });
         truth.potholes++;
@@ -179,6 +191,15 @@ export function createSimulator({ startT = null, seed = 7, startLat = 12.9716, s
       }
     }
 
+    st.dives = st.dives.filter((d) => t - d.t0 < 700);
+    for (const d of st.dives) {
+      const e = (t - d.t0) / 1000;
+      if (e < 0) continue;
+      // bars drop for ~90 ms, then the fork's stop and its decaying 7 Hz ringing
+      zImp += e < 0.09 ? -0.9 * G * d.k * Math.sin(Math.PI * e / 0.09) : 1.6 * G * d.k * Math.exp(-(e - 0.09) / 0.12) * Math.sin(2 * Math.PI * 7 * (e - 0.09) + Math.PI / 2) * (e < 0.16 ? 1 : 0.8);
+    }
+    // a loose or undamped handlebar mount: the phone buzzes at its own resonance all the time
+    if (mountShake) zImp += mountShake * (0.8 * gauss() + 1.1 * Math.sin(2 * Math.PI * 17 * t / 1000 + rand() * 0.6));
     // --- IMU in bike frame -> phone frame
     const lean = st.lean;
     const undul = Math.sin(t / 1000 * 2 * Math.PI * 1.4) * st.roughness * 0.8;
