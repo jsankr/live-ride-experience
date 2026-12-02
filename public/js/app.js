@@ -528,7 +528,6 @@ bind('compact', 'compact');
 bind('camFullSet', 'camFull');
 bind('hudGraphsSet', 'hudGraphs', 'change', () => hudGraphs(immersive));
 bind('hudLayoutSet', 'hudLayout', 'change', () => setHudLayout(settings.hudLayout));
-setHudLayout(settings.hudLayout);
 bind('wideLens', 'wideLens', 'change', async () => { if (camOn) { await setCamera(false); await setCamera(true); } });
 bind('discreet', 'discreet');
 bind('keepSide', 'keepSide', 'change', () => { if (autoStop) { stopAuto(); startAuto(); } });
@@ -1105,6 +1104,9 @@ function setHudLayout(l) {
   return parts;
 }
 $('hudLayoutBtn')?.addEventListener('click', (e) => { e.stopPropagation(); setHudLayout(nextHudLayout(settings.hudLayout)); saveSettings(); toast(`HUD: ${HUD_LAYOUT_NAMES[settings.hudLayout]}`, 1500); });
+// (applied here, after the graphs' state above exists: calling it with the Setup bindings, ~550
+// lines earlier, threw on load and stopped the whole app)
+setHudLayout(settings.hudLayout);
 $('hudGraphs')?.addEventListener('click', (e) => { e.stopPropagation(); graphsWide = !graphsWide; drawHudGraphs($('hudGraphs'), hudTrace, { wide: graphsWide }); });
 
 function setImmersive(on) {
