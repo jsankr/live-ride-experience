@@ -152,6 +152,7 @@ export function Shell() {
                 <span className="hud-pill" id="hudWatch">Watching left</span>
                 <span className="hud-pill" id="hudGps">GPS —</span>
                 <span className="hud-clock" id="hudClock">--:--:--</span>
+                <button type="button" className="hud-pill hud-layout-btn" id="hudLayoutBtn" aria-label="HUD layout: tap for the next">Full</button>
               </div>
               <div className="hud-mid">
                 <div className="hud-speed"><b id="hudSpeed">—</b><small id="hudUnit">km/h</small></div>
@@ -329,6 +330,7 @@ export function Shell() {
           </label>
           <label>Traffic drives on the <select id="keepSide"><option value="left">left (India, UK, Australia…)</option><option value="right">right (USA, Europe…)</option></select></label>
           <label className="check"><input type="checkbox" id="compact" defaultChecked /> <span><b>Compact storage (recommended)</b>: after each ride keep only the reports, wrong-side snapshots and locked incident clips. Plain dashcam video of the ride and extra burst photos are deleted.</span></label>
+          <label>Camera HUD layout (alerts always show) <select id="hudLayoutSet"><option value="full">Full sensor data</option><option value="simple">Simple: speed, turn, weather, ETA, traffic</option><option value="minimal">Minimal: speed and turn</option><option value="map">Map overlay: no sensor data</option></select></label>
           <label className="check"><input type="checkbox" id="hudGraphsSet" defaultChecked /> <span><b>Lean and road graphs on the camera</b>: see-through, above the ride stats, while a ride records. Tap them for 30 s with maxima.</span></label>
           <label className="check"><input type="checkbox" id="wideLens" defaultChecked /> <span><b>Wide-angle camera</b>: use the ultra-wide back camera where the phone offers one, to see the whole road and both kerbs. Plates are read from the full-resolution frame.</span></label>
           <label className="check"><input type="checkbox" id="discreet" defaultChecked /> <span><b>Discreet camera screen</b>: on the full-screen camera, show only camera-style focus brackets and neutral words ("captures", "saved"), so people nearby can't tell what is being recorded.</span></label>

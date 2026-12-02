@@ -580,3 +580,27 @@ table.events tr.sel td { background: color-mix(in srgb, var(--status-critical) 1
 
 
 .ride-done-img { width: 100%; max-height: 52vh; object-fit: contain; object-position: top; border-radius: 12px; background: #0d1216; display: block; -webkit-touch-callout: default; }
+
+/* ---- camera HUD layouts (#hud[data-hud-layout], see js/hud-layout.js): alerts always show ---- */
+.hud-layout-btn { cursor: pointer; border: 0; color: inherit; font: inherit; pointer-events: auto; }
+#hud[data-hud-layout="simple"] :is(.hud-graphs, .hud-stats) { display: none !important; }
+#hud[data-hud-layout="minimal"] :is(.hud-graphs, .hud-stats, .hud-wx, #hudMapBox, #hudEta, #hudTraffic, #hudWatch, #hudGps, #hudClock) { display: none !important; }
+#hud[data-hud-layout="map"] :is(.hud-speed, .hud-graphs, .hud-stats, #hudEta, #hudWatch, #hudGps, #hudClock) { display: none !important; }
+/* map overlay: the route map over the whole picture, see-through and untouchable (camera taps
+   still focus, the road still shows through); the turn and traffic stay top right */
+#hud[data-hud-layout="map"] #hudMapBox { position: fixed; inset: 0; width: auto; height: auto; border: 0; border-radius: 0; box-shadow: none; background: transparent; opacity: .42; pointer-events: none; z-index: 0; }
+#hud[data-hud-layout="map"] #hudMapBox .hud-map-inner { width: 150vmax; height: 150vmax; left: calc(50% - 75vmax); top: calc(50% - 75vmax); }
+#hud[data-hud-layout="map"] #hudMapBox .hud-me { border-left-width: 14px; border-right-width: 14px; border-bottom-width: 34px; }
+/* map overlay top: next turn across the top with traffic beside it, then temperature / AQI,
+   then any alert, each on its own row (they overlapped when the turn kept its corner column) */
+#hud[data-hud-layout="map"] .hud-nav:not([hidden]) { left: 10px; right: 10px; width: auto; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+#hud[data-hud-layout="map"] .hud-mid { margin-top: 70px; max-width: 100%; }
+#hud[data-hud-layout="map"] .hud-turn small { max-width: none; white-space: normal; }
+/* the nav column stops being its own layer, so the map goes UNDER every other HUD part while
+   the turn and traffic (its other children) float above it */
+#hud[data-hud-layout="map"] .hud-nav:not([hidden]) { z-index: auto; }
+#hud[data-hud-layout="map"] :is(.hud-turn, .hud-traffic) { position: relative; z-index: 2; }
+#hud[data-hud-layout="map"] :is(.hud-mid, .hud-top, .hud-lower) { position: relative; z-index: 1; }
+/* every layout: an alert sits above everything (the nav column used to cover its right end) */
+#hud .hud-alert { position: relative; z-index: 4; }
+#hud .hud-hazard:not([hidden]) { z-index: 4; }
