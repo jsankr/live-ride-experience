@@ -16,3 +16,19 @@ test('HUD trace: 30 s at 5 Hz, the jolt peak between ticks, lean maxima (same as
   assert.equal(roadWord(0.4), 'smooth'); assert.equal(roadWord(6), 'very rough');
   h.clear(); assert.equal(h.samples.length, 0);
 });
+
+import { HUD_LAYOUTS, hudParts, nextHudLayout, applyHudLayout, HUD_LAYOUT_NAMES } from '../public/js/hud-layout.js';
+test('HUD layouts: same table as the app; alerts always show; the pill cycles', () => {
+  for (const l of HUD_LAYOUTS) { assert.equal(hudParts(l).alerts, true, l); assert.ok(HUD_LAYOUT_NAMES[l]); }
+  const map = hudParts('map');
+  assert.deepEqual([map.bigMap, map.turn, map.weather, map.traffic], [true, true, true, true]);
+  assert.deepEqual([map.speed, map.graphs, map.stats, map.eta, map.miniMap], [false, false, false, false, false]);
+  assert.deepEqual([hudParts('minimal').speed, hudParts('minimal').turn, hudParts('minimal').weather], [true, true, false]);
+  assert.deepEqual([hudParts('simple').graphs, hudParts('simple').stats, hudParts('simple').eta], [false, false, true]);
+  assert.equal(hudParts('bogus').graphs, true, 'unknown = full');
+  let l = 'full'; const seen = []; for (let i = 0; i < 4; i++) seen.push(l = nextHudLayout(l));
+  assert.deepEqual(seen, ['simple', 'minimal', 'map', 'full']);
+  const el = { dataset: {} };
+  applyHudLayout(el, 'map'); assert.equal(el.dataset.hudLayout, 'map');
+  applyHudLayout(el, 'nonsense'); assert.equal(el.dataset.hudLayout, 'full');
+});

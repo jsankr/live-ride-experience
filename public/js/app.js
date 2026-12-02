@@ -6,6 +6,7 @@ import { startAutoWatch } from './wrongside-watch.js';
 import { createYouTubePlayer, parseYouTubeLink, youTubeLinkIn } from './ytplayer.js';
 import { summarizeRoad, summarizeWrongSide, roadReportHtml, wrongSideReportHtml, blobToDataUrl, stampedSnapshot } from './ride-reports.js';
 import { createHudTrace, drawHudGraphs } from './hud-graphs.js';
+import { applyHudLayout, nextHudLayout, HUD_LAYOUT_NAMES } from './hud-layout.js';
 import { rideDetail, detailReportHtml, detailReportJpeg, recordedRouteSegments, routeEmptyMessage, fmtDur as fmtSpan } from './ride-detail.js';
 import { parseCommand, startVoice, voiceSupported, listenOnce, placeFromSpeech } from './voice.js';
 import { BUILD } from './build-id.js';
@@ -43,7 +44,7 @@ const G = 9.80665;
 
 // ---------------- settings ----------------
 const settings = (() => {
-  const def = { skin: DEFAULT_SKIN, camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcBurn: false, w3wKey: '', rawLog: true, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true, wideLens: true, hudGraphs: true };
+  const def = { skin: DEFAULT_SKIN, camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcBurn: false, w3wKey: '', rawLog: true, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true, wideLens: true, hudGraphs: true, hudLayout: 'full' };
   try {
     const v = { ...def, ...JSON.parse(localStorage.getItem('ridelens.settings') || '{}') };
     if (!v.rawLogDefaultV2) { v.rawLog = true; v.rawLogDefaultV2 = true; }
@@ -526,6 +527,7 @@ bind('rawLog', 'rawLog');
 bind('compact', 'compact');
 bind('camFullSet', 'camFull');
 bind('hudGraphsSet', 'hudGraphs', 'change', () => hudGraphs(immersive));
+bind('hudLayoutSet', 'hudLayout', 'change', () => setHudLayout(settings.hudLayout));
 bind('wideLens', 'wideLens', 'change', async () => { if (camOn) { await setCamera(false); await setCamera(true); } });
 bind('discreet', 'discreet');
 bind('keepSide', 'keepSide', 'change', () => { if (autoStop) { stopAuto(); startAuto(); } });
@@ -1092,11 +1094,24 @@ function hudGraphs(on) {
     drawHudGraphs(cv, hudTrace, { wide: graphsWide });
   }, 200);
 }
+// the camera HUD's layout (full / simple / minimal / map overlay): Setup and the top pill
+function setHudLayout(l) {
+  const parts = applyHudLayout($('hud'), l);
+  settings.hudLayout = $('hud')?.dataset.hudLayout ?? 'full';
+  const btn = $('hudLayoutBtn'); if (btn) { btn.textContent = HUD_LAYOUT_NAMES[settings.hudLayout]; btn.title = 'HUD layout: tap for the next'; }
+  if ($('hudLayoutSet')) $('hudLayoutSet').value = settings.hudLayout;
+  hudGraphs(immersive && parts.graphs);
+  return parts;
+}
+$('hudLayoutBtn')?.addEventListener('click', (e) => { e.stopPropagation(); setHudLayout(nextHudLayout(settings.hudLayout)); saveSettings(); toast(`HUD: ${HUD_LAYOUT_NAMES[settings.hudLayout]}`, 1500); });
+// (applied here, after the graphs' state above exists: calling it with the Setup bindings, ~550
+// lines earlier, threw on load and stopped the whole app)
+setHudLayout(settings.hudLayout);
 $('hudGraphs')?.addEventListener('click', (e) => { e.stopPropagation(); graphsWide = !graphsWide; drawHudGraphs($('hudGraphs'), hudTrace, { wide: graphsWide }); });
 
 function setImmersive(on) {
   immersive = on;
-  hudGraphs(on);
+  hudGraphs(on && setHudLayout(settings.hudLayout).graphs);
   document.body.classList.toggle('immersive', on);
   // The controls must be inside camBox for native element fullscreen.
   if (on) $('hud').querySelector('.hud-lower').append($('musicFab'));
