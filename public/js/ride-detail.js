@@ -89,7 +89,7 @@ export function rideDetail(ride, wrongSide = []) {
   const pick = (type) => events.filter((e) => e.type === type);
   const bumps = pick('bump');
   const counts = {
-    potholes: pick('pothole').length, breakers: bumps.filter((e) => e.form !== 'small').length, smallBumps: bumps.filter((e) => e.form === 'small').length,
+    potholes: pick('pothole').length, breakers: bumps.filter((e) => e.form !== 'small' && e.form !== 'strip').length, smallBumps: bumps.filter((e) => e.form === 'small').length, strips: bumps.filter((e) => e.form === 'strip').length,
     rough: pick('rough').length, hardBrakes: pick('brake').length, hardAccels: pick('accel').length,
     crashes: pick('crash').length, falls: pick('fall').length, pauses: gaps.length,
   };
@@ -190,7 +190,7 @@ function detailOf(e) {
 
 function infographic(d) {
   const events = d.hazards, c = d.counts;
-  const types = [['Potholes',c.potholes],['Speed breakers',c.breakers],['Small bumps',c.smallBumps],['Rough stretches',c.rough],['Hard brakes',c.hardBrakes],['Hard acceleration',c.hardAccels],['Crash / fall alerts',c.crashes+c.falls]];
+  const types = [['Potholes',c.potholes],['Speed breakers',c.breakers],['Small bumps',c.smallBumps],['Rumble strips',c.strips],['Rough stretches',c.rough],['Hard brakes',c.hardBrakes],['Hard acceleration',c.hardAccels],['Crash / fall alerts',c.crashes+c.falls]];
   const bars = (pairs) => {const max=Math.max(1,...pairs.map(p=>p[1]));return pairs.map(([label,n])=>'<div class="eventbar"><span>'+esc(label)+'</span><i style="width:'+100*n/max+'%"></i><span>'+n+'</span></div>').join('');};
   const sev = ['critical','severe','serious','moderate','warning','minor','unspecified'].map(k=>[k,events.filter(e=>(['critical','severe','serious','moderate','warning','minor'].includes(e.severity)?e.severity:'unspecified')===k).length]);
   const minutes = new Map(); for(const e of events){if(Number.isFinite(e.t)){const k=Math.floor(e.t/60000)*60000;minutes.set(k,(minutes.get(k)||0)+1);}}
@@ -198,7 +198,7 @@ function infographic(d) {
   const rough=events.filter(e=>e.type==='rough'&&Number.isFinite(e.lengthM)), impacts=events.filter(e=>e.type==='pothole'&&Number.isFinite(e.p2pG));
   const brake=events.filter(e=>e.type==='brake'&&Number.isFinite(e.peakG)), accel=events.filter(e=>e.type==='accel'&&Number.isFinite(e.peakG));
   const mean=(arr,key)=>arr.length?num(arr.reduce((a,e)=>a+e[key],0)/arr.length,2)+' g':'—';
-  let cursor=0; const colors=['#ff718f','#fbb768','#e3dc79','#fa9b62','#9a84ff','#64c7ff','#f476c7']; const stops=types.map((p,i)=>{const a=cursor;cursor+=events.length?p[1]/events.length*100:0;return colors[i]+' '+a+'% '+cursor+'%';}).join(',');
+  let cursor=0; const colors=['#ff718f','#fbb768','#e3dc79','#fa9b62','#9a84ff','#64c7ff','#f476c7','#8fd3a8']; const stops=types.map((p,i)=>{const a=cursor;cursor+=events.length?p[1]/events.length*100:0;return colors[i]+' '+a+'% '+cursor+'%';}).join(',');
   return '<section><h2>Event overview</h2><div class="donut" style="background:'+(events.length?'conic-gradient('+stops+')':'#344564')+'"><b>'+events.length+'</b></div>'+bars(types)+'</section>'+
   '<section><h2>Severity distribution</h2>'+bars(sev)+'</section>'+
   '<section><h2>Road condition analysis</h2><div class="grid">'+stat('Potholes / km',d.km>0?num(c.potholes/d.km,2):'—')+stat('Logged rough length (may overlap)',rough.length?num(rough.reduce((a,e)=>a+e.lengthM,0))+' m':'—')+stat('Peak detected pothole',impacts.length?num(Math.max(...impacts.map(e=>e.p2pG)),2)+' g':'—')+stat('Average pothole impact',mean(impacts,'p2pG'))+'</div></section>'+
@@ -220,7 +220,7 @@ ${infographic(d)}
 <section><h2>Route</h2>${routeSvg(d)}</section>
 <section><h2>Speed</h2>${chartSvg(d.speed, 'v', 'km/h', 'Speed')}</section>
 <section><h2>Elevation</h2>${chartSvg(d.elev, 'alt', 'm', 'Elevation')}</section>
-<section><h2>Road</h2><div class="grid">${stat('Potholes', c.potholes)}${stat('Speed breakers', c.breakers)}${stat('Small bumps', c.smallBumps)}${stat('Rough stretches', c.rough)}${stat('Roughness', d.roughness != null ? `${d.roughness} m/s²` : '—')}${stat('Mount shake', d.mountShake != null ? `${d.mountShake} m/s²` : '—')}</div></section>
+<section><h2>Road</h2><div class="grid">${stat('Potholes', c.potholes)}${stat('Speed breakers', c.breakers)}${stat('Small bumps', c.smallBumps)}${stat('Rumble strips', c.strips)}${stat('Rough stretches', c.rough)}${stat('Roughness', d.roughness != null ? `${d.roughness} m/s²` : '—')}${stat('Mount shake', d.mountShake != null ? `${d.mountShake} m/s²` : '—')}</div></section>
 <section><h2>Riding</h2><div class="grid">${stat('Hard brakes', c.hardBrakes)}${stat('Hard accelerations', c.hardAccels)}${stat('Peak g', d.peakG != null ? `${d.peakG.toFixed(2)} g` : '—')}${stat('Max lean L / R', d.leanL || d.leanR ? `${Math.round(d.leanL || 0)}° / ${Math.round(d.leanR || 0)}°` : '—')}${stat('Smoothness', sc ? sc.smooth : '—')}${stat('Braking score', sc ? sc.braking : '—')}${stat('Crash / fall alerts', c.crashes + c.falls)}${stat('Recording pauses', c.pauses)}</div></section>
 <section><h2>Engine (OBD-II)</h2>${en ? `<div class="grid">${stat('Max coolant', en.maxCoolant != null ? `${en.maxCoolant} °C` : '—')}${stat('Gear shifts', en.shifts)}${stat('Clutch time', en.clutchPct != null ? `${en.clutchPct}%` : '—')}${stat('Avg shift', en.avgShiftMs != null ? `${en.avgShiftMs} ms` : '—')}${stat('Shifting score', sc?.shifting ?? '—')}${stat('Gears learned', en.gears)}</div>` : '<p class="muted" style="margin:0">No OBD-II adapter connected on this ride.</p>'}</section>
 <section><h2>Wrong-side vehicles</h2><div class="grid">${stat('Reported', d.wrong.total)}${stat('Plate read', d.wrong.withPlate)}${stat('Likely no helmet', d.wrong.noHelmet)}</div>${d.wrong.plates.length ? `<p style="margin:10px 0 0">Plates: ${d.wrong.plates.map(esc).join(', ')}. Photos and evidence are in the separate wrong-side report.</p>` : ''}</section>
@@ -320,10 +320,10 @@ export async function detailReportJpeg(d, { quality = 0.9 } = {}) {
 
   // Detailed infographic panels, shared by the closure preview and gallery export.
   const events = d.hazards;
-  const types = [['Potholes', c2.potholes], ['Speed breakers', c2.breakers], ['Small bumps', c2.smallBumps], ['Rough stretches', c2.rough], ['Hard brakes', c2.hardBrakes], ['Hard accelerations', c2.hardAccels], ['Crash / fall alerts', c2.crashes+c2.falls]];
+  const types = [['Potholes', c2.potholes], ['Speed breakers', c2.breakers], ['Small bumps', c2.smallBumps], ['Rumble strips', c2.strips], ['Rough stretches', c2.rough], ['Hard brakes', c2.hardBrakes], ['Hard accelerations', c2.hardAccels], ['Crash / fall alerts', c2.crashes+c2.falls]];
   const severityKeys = ['critical','severe','serious','moderate','warning','minor'];
   const severity = [...severityKeys.map(k=>[k,events.filter(e=>e.severity===k).length]), ['Other',events.filter(e=>!severityKeys.includes(e.severity)).length]];
-  const colors = ['#ff718f','#ffb768','#e3dc79','#fa9b62','#9a84ff','#64c7ff','#f476c7'];
+  const colors = ['#ff718f','#ffb768','#e3dc79','#fa9b62','#9a84ff','#64c7ff','#f476c7','#8fd3a8'];
   const panel = (title, pairs, height) => {
     rr(P,y,W-2*P,height,26,CARD);
     font(32,800); x.fillStyle=FG; x.fillText(title,P+28,y+48);

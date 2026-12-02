@@ -215,3 +215,45 @@ test('small humps and joints taken at speed are counted as small bumps', () => {
     assert.ok(small >= sm.truth.smallBumps * 0.7 && small <= sm.truth.smallBumps + 1, `seed ${seed} small bumps ${small} vs ${sm.truth.smallBumps}`);
   }
 });
+
+// ---- 2 Dec 08:13 ride: 104 'potholes' with a loose mount (1.41 m/s^2 on smooth road), 11 of
+// them on a hard brake and several in evenly spaced runs (rumble strips). Simulated causes: ----
+test('fork dive at a hard brake squeeze / release is not a pothole', () => {
+  for (const seed of [11, 23, 5]) {
+    const { a, sm, c } = rideWith({ brakeDive: true, breakers: 'real' }, seed);
+    assert.ok(sm.truth.dives >= 5, 'scenario has hard brakes');
+    // (before: 207 potholes for 176 real across 4 seeds; each brake added ~0.7 false potholes)
+    assert.ok(c('pothole') <= sm.truth.potholes + 1 && c('pothole') >= sm.truth.potholes - 3, `seed ${seed} potholes ${c('pothole')} vs ${sm.truth.potholes}`);
+    assert.ok(a.rejected.brakeDive >= 1, 'dives are counted as rejected, not as rough road');
+  }
+});
+test('rumble strips are one strip each, not a run of potholes or a rough stretch', () => {
+  for (const seed of [11, 23, 5]) {
+    const { a, sm, c } = rideWith({ rumbleStrips: true, breakers: 'real' }, seed);
+    const strips = a.events.filter((e) => e.type === 'bump' && e.form === 'strip').length;
+    const small = a.events.filter((e) => e.type === 'bump' && e.form === 'small').length;
+    assert.ok(sm.truth.strips >= 5, 'scenario has strips');
+    assert.ok(Math.abs(c('pothole') - sm.truth.potholes) <= 2, `seed ${seed} potholes ${c('pothole')} vs ${sm.truth.potholes}`);
+    // a strip caught late (only its last bars in one window) reads as a small bump: still not a pothole
+    assert.ok(strips >= sm.truth.strips * 0.55 && strips <= sm.truth.strips + 2, `seed ${seed} strips ${strips} vs ${sm.truth.strips}`);
+    assert.ok(strips + small >= sm.truth.strips * 0.9, `seed ${seed} strips ${strips} + small ${small} vs ${sm.truth.strips}`);
+    assert.equal(c('rough'), 0, 'a strip is not a rough stretch');
+  }
+});
+test('speed breakers still count on a loose, buzzing mount', () => {
+  for (const seed of [11, 23, 5]) {
+    const { sm, c } = rideWith({ breakers: 'real', mountShake: 1.4 }, seed);
+    // (before: 62 breakers for 74 across 4 seeds; the missing ones were logged as potholes)
+    assert.ok(c('bump') >= sm.truth.bumps * 0.85 && c('bump') <= sm.truth.bumps + 1, `seed ${seed} breakers ${c('bump')} vs ${sm.truth.bumps}`);
+    assert.ok(c('pothole') <= sm.truth.potholes + 2, `seed ${seed} potholes ${c('pothole')} vs ${sm.truth.potholes}`);
+  }
+});
+test('all three together (the 2 Dec ride): pothole count within 10 % of the truth', () => {
+  let found = 0, truth = 0;
+  for (const seed of [11, 23, 5, 7]) {
+    const { sm, c } = rideWith({ breakers: 'real', mountShake: 1.4, brakeDive: true, rumbleStrips: true }, seed, 20);
+    found += c('pothole'); truth += sm.truth.potholes;
+  }
+  // (before: 199 for 130, +53 %)
+  assert.ok(Math.abs(found - truth) <= truth * 0.1, `${found} vs ${truth}`);
+});
