@@ -831,6 +831,7 @@ export function createAnalyzer(options = {}) {
     get gears() { return [...s.gears].sort((a, b) => b.ratio - a.ratio); },
     get mount() { return { up: s.up, fwd: s.fwd, fwdWeight: s.fwdWeight }; },
     get rejected() { return { ...s.rejected }; },
+    get vertMs2() { return s.vert; }, // vertical acceleration now (gravity and lean removed), for the HUD graph
     onEvent(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   };
 }

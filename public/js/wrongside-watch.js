@@ -159,11 +159,21 @@ export function createWrongSideTracker(options = {}) {
     litMinKmh: 8,
     litOwnVelocityFrac: 0.15,
     confirmChecks: 2,      // close-in-time checks that must agree before an alert
+    // A two-wheeler on the move facing us has a rider on it or its headlamp on (AHO, India
+    // since 2017). One whose lamp was sampled at least this often and never showed either is
+    // parked, whatever its numbers say (2 Dec: parked scooters at the kerb).
+    parkedLampChecks: 2,
+    // Part of our own vehicle or mount (mirror, fairing, windshield edge, handlebar, a sticker):
+    // a box that keeps its place and size while our own speed changes. A vehicle ahead at our
+    // speed also keeps its place, but its size changes as soon as we speed up or slow down.
+    fixedMinS: 6, fixedMoveFrac: 0.02, fixedSizeRatio: 1.06, fixedSpeedChangeKmh: 10, fixedMaskS: 600,
     minScore: MIN_SCORE,
     ...options,
   };
   const tracks = new Map();
   const speeds = []; // [t, km/h] of our own GPS speed, last few seconds
+  const ownSpeeds = []; // [t, km/h], longer: for telling parts of our own vehicle from traffic
+  const masks = []; // { box, until }: picture areas that are our own vehicle / mount
   // Lens height: starts at the configured value and is refined so the cars we measure come
   // out at the typical Indian car height (median of many, so one SUV does not move it).
   const carHeights = [];
@@ -221,9 +231,12 @@ export function createWrongSideTracker(options = {}) {
       || y <= rg[1] + edge || y + h >= rg[1] + rg[3] - edge;
     const t = tMs / 1000;
     if (!Number.isFinite(ownSpeedKmh) || ownSpeedKmh < 0) ownSpeedKmh = null;
-    if (ownSpeedKmh != null) speeds.push([t, ownSpeedKmh]);
+    if (ownSpeedKmh != null) { speeds.push([t, ownSpeedKmh]); ownSpeeds.push([t, ownSpeedKmh]); }
     while (speeds.length && t - speeds[0][0] > 8) speeds.shift();
-    const vehicles = dedupeTiles(mergeRiders(detections.filter((d) => (GROUP[d.class] || d.class === 'person') && scoreOk(d))), clippedBox);
+    while (ownSpeeds.length && t - ownSpeeds[0][0] > 60) ownSpeeds.shift();
+    for (let i = masks.length - 1; i >= 0; i--) if (t > masks[i].until) masks.splice(i, 1);
+    const masked = (b) => masks.some((m) => overlap(m.box, b) > 0.6);
+    const vehicles = dedupeTiles(mergeRiders(detections.filter((d) => (GROUP[d.class] || d.class === 'person') && scoreOk(d) && !masked(d.bbox))), clippedBox);
     // Associate detections with tracks. Box overlap alone failed for exactly the vehicles we
     // want: a small rider coming at us on the left slides sideways by more than its own width
     // between checks, so every sighting started a new track and none reached 3 sightings.
@@ -273,6 +286,25 @@ export function createWrongSideTracker(options = {}) {
     });
     frameHNow = frameH;
     for (const [id, tr] of tracks) if (t - tr.last.t > 1.5) { noteEnded(tr); tracks.delete(id); }
+    // our own vehicle / mount: kept still in the picture while our speed changed
+    for (const [id, tr] of tracks) {
+      // how long this box has stayed where it is, at the same size (a running record: a track
+      // keeps only its last 12 sightings, ~4 s)
+      const b = tr.last.box, cx = b[0] + b[2] / 2, cy = b[1] + b[3] / 2, sz = b[2] * b[3];
+      const st = tr.still;
+      if (!st || Math.hypot(cx - st.cx, cy - st.cy) > cfg.fixedMoveFrac * frameW || sz > cfg.fixedSizeRatio ** 2 * st.sz || st.sz > cfg.fixedSizeRatio ** 2 * sz) {
+        tr.still = { t0: tr.last.t, cx, cy, sz, n: 1 };
+        continue;
+      }
+      if (tr.last.t !== st.lastT) { st.n++; st.lastT = tr.last.t; }
+      if (st.n < 5 || t - st.t0 < cfg.fixedMinS) continue;
+      const sp = ownSpeeds.filter(([ts]) => ts >= st.t0).map(([, v]) => v);
+      if (!sp.length || Math.max(...sp) - Math.min(...sp) < cfg.fixedSpeedChangeKmh) continue;
+      const [x, y, w, h] = tr.last.box;
+      masks.push({ box: [x - 0.1 * w, y - 0.1 * h, 1.2 * w, 1.2 * h], until: t + cfg.fixedMaskS, cls: tr.cls });
+      tr.decision = { t, cls: tr.cls, sightings: st.n, reason: 'part of own vehicle / mount' };
+      tracks.delete(id);
+    }
     for (const tr of tracks.values()) { // what the overlay and status show
       tr.cls = trackClass(tr);
       tr.last.d = distanceOf(tr.last.box, tr.group === '4w' ? tr.cls : tr.last.cls, tr.group, frameW);
@@ -325,6 +357,12 @@ export function createWrongSideTracker(options = {}) {
       }
       const ridden = tr.group === '2w' && good.filter((o) => o.rider).length >= Math.max(2, good.length * 0.4);
       const lit = tr.group === '2w' && good.filter((o) => o.lit).length >= 2;
+      // looked at closely enough, more than once, and never a rider or a headlamp: parked
+      const lampChecked = good.filter((o) => o.lit != null).length;
+      if (WHEELS.has(cls) && lampChecked >= cfg.parkedLampChecks && !good.some((o) => o.lit || o.rider)) {
+        tr.decision = { t, cls, sightings: good.length, reason: 'parked two-wheeler (no rider, no headlamp)' };
+        continue;
+      }
       const sizeK = gs.sizeM / prior;
       const closingKmh = Math.min(-slope * sizeK, -ground.slope) * 3.6;
       const ownVelocityKmh = closingKmh - own;
@@ -364,7 +402,7 @@ export function createWrongSideTracker(options = {}) {
     return alerts;
   }
 
-  return { update, get tracks() { return [...tracks.values()]; }, config: cfg, get camHeightM() { return camHeight; },
+  return { update, get tracks() { return [...tracks.values()]; }, get masks() { return masks.map((m) => ({ ...m })); }, config: cfg, get camHeightM() { return camHeight; },
     get horizonFrac() { return horizonFrac; }, get nearMisses() { return nearMisses; } };
 }
 
@@ -443,7 +481,7 @@ export function createSubjectFollower({ followS = 2.5, keepShots = 6 } = {}) {
   };
 }
 
-export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, keep = 'left', onAlert, onDetect, onStatus, focusOn, isPaused = () => false, isDiscreet = () => false }) {
+export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, keep = 'left', onAlert, onDetect, onStatus, focusOn, getFovDeg = null, isPaused = () => false, isDiscreet = () => false }) {
   let stopped = false, frames = 0, lastStatus = 0, lastFocus = 0;
   const tracker = createWrongSideTracker({ keep });
   const follower = createSubjectFollower();
@@ -535,7 +573,7 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
       if (stats.lastCheck != null) stats.maxGapMs = Math.max(stats.maxGapMs, nowMs - stats.lastCheck);
       stats.lastCheck = nowMs; stats.checks++; stats.inferMsSum += lastInferMs;
       // portrait streams see a narrower horizontal angle than landscape ones
-      tracker.config.fovDeg = vw >= vh ? 64 : 48;
+      tracker.config.fovDeg = getFovDeg?.(vw, vh) ?? (vw >= vh ? 64 : 48); // the ultra-wide lens sees ~104° / 72°
       if (stopped) return;
       const alerts = tracker.update(tNow * 1000, preds, fw, fh, own, [main[0] * k, main[1] * k, main[2] * k, main[3] * k]);
       for (const tr of tracker.tracks) if (!stats.lastIds.has(tr.id) && tr.obs.length >= 2) { stats.lastIds.add(tr.id); stats.vehiclesSeen++; }

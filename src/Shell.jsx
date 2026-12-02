@@ -159,6 +159,8 @@ export function Shell() {
                 <div className="hud-wx" id="hudWx" role="img" hidden></div>
               </div>
               <div className="hud-lower">
+                {/* lean and road undulation, see-through (tap: 30 s with maxima) */}
+                <canvas className="hud-graphs" id="hudGraphs" role="img" aria-label="Lean and road graphs" hidden></canvas>
                 <div className="hud-stats">
                   <span><b id="hudWs">0</b>captures</span>
                   <span><b id="hudPot">0</b>potholes</span>
@@ -327,6 +329,8 @@ export function Shell() {
           </label>
           <label>Traffic drives on the <select id="keepSide"><option value="left">left (India, UK, Australia…)</option><option value="right">right (USA, Europe…)</option></select></label>
           <label className="check"><input type="checkbox" id="compact" defaultChecked /> <span><b>Compact storage (recommended)</b>: after each ride keep only the reports, wrong-side snapshots and locked incident clips. Plain dashcam video of the ride and extra burst photos are deleted.</span></label>
+          <label className="check"><input type="checkbox" id="hudGraphsSet" defaultChecked /> <span><b>Lean and road graphs on the camera</b>: see-through, above the ride stats, while a ride records. Tap them for 30 s with maxima.</span></label>
+          <label className="check"><input type="checkbox" id="wideLens" defaultChecked /> <span><b>Wide-angle camera</b>: use the ultra-wide back camera where the phone offers one, to see the whole road and both kerbs. Plates are read from the full-resolution frame.</span></label>
           <label className="check"><input type="checkbox" id="discreet" defaultChecked /> <span><b>Discreet camera screen</b>: on the full-screen camera, show only camera-style focus brackets and neutral words ("captures", "saved"), so people nearby can't tell what is being recorded.</span></label>
           <label className="check"><input type="checkbox" id="voiceOn" /> <span><b>Voice commands</b>: say "camera", "live", "report", "history", "setup", "start ride", "stop ride", "full screen", "exit full screen", "dashcam on/off", or "go to office" for a saved destination. For camera music, say “play music”, “pause music”, “stop music”, “rewind”, “fast forward”, “volume up” or “volume down”. On iPhone, Dictation must be on (Settings → General → Keyboard). Wind noise at speed makes recognition unreliable: a helmet headset microphone helps.</span></label>
           <label className="check"><input type="checkbox" id="voiceWake" /> <span>Only react when I start with "RideLens…" (e.g. "RideLens report"), so talking to a pillion doesn't switch screens</span></label>
