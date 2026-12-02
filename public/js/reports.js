@@ -88,17 +88,53 @@ export function findPlates(text) {
   return [...new Set(cands)].sort((a, b) => b.length - a.length);
 }
 
+// the road ahead, a little below the horizon (the far road is what the evidence needs sharp)
+export const ROAD_FOCUS = { x: 0.5, y: 0.5 };
+
+// The ultra-wide back camera from the browser's device list. Labels: iPhone "Back Ultra Wide
+// Camera", Android "camera2 2, facing back" (no lens name: then null and zoom.min is used).
+export function pickUltraWide(cams) {
+  return cams.find((d) => /ultra[\s-]?wide|0[.,]5x?\b/i.test(d.label) && !/front|user|selfie/i.test(d.label)) ?? null;
+}
+
+// Horizontal field of view of a 16:9 phone video: the wide (main) lens ~64° landscape / 48°
+// portrait (as the detector used so far); the ultra-wide (13 mm-equivalent) ~104° / 72°.
+export function fovFor(lens, vw, vh) {
+  const land = vw >= vh;
+  return lens === 'ultra-wide' ? (land ? 104 : 72) : land ? 64 : 48;
+}
+
 export class EvidenceCamera {
   constructor(video) { this.video = video; this.ring = []; this.stream = null; this.timer = null; }
 
-  async start({ width = 1920, height = 1080 } = {}) {
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: width }, height: { ideal: height } }, audio: false,
-    });
-    const track = this.stream.getVideoTracks()[0];
-    if (track?.getCapabilities?.().focusMode?.includes('continuous')) {
-      track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+  // wide: the ultra-wide back camera where the browser lists one (its label, once camera access
+  // was granted: "Back Ultra Wide Camera" on iPhone), or the widest zoom of a multi-lens camera
+  // (Chrome on Android). this.lens says which was used, for the detector's field of view.
+  async start({ width = 1920, height = 1080, wide = false } = {}) {
+    const size = { width: { ideal: width }, height: { ideal: height } };
+    let deviceId = null;
+    this.lens = 'wide';
+    if (wide) {
+      try {
+        const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+        deviceId = pickUltraWide(cams)?.deviceId ?? null;
+      } catch { /* no device list: the default back camera */ }
     }
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ video: deviceId ? { deviceId: { exact: deviceId }, ...size } : { facingMode: { ideal: 'environment' }, ...size }, audio: false });
+      if (deviceId) this.lens = 'ultra-wide';
+    } catch (e) {
+      if (!deviceId) throw e;
+      this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, ...size }, audio: false });
+    }
+    const track = this.stream.getVideoTracks()[0];
+    const caps = track?.getCapabilities?.() || {};
+    if (wide && this.lens !== 'ultra-wide' && caps.zoom?.min != null && caps.zoom.min < 1) {
+      try { await track.applyConstraints({ advanced: [{ zoom: caps.zoom.min }] }); this.lens = 'ultra-wide'; } catch { /* stays wide */ }
+    }
+    // continuous autofocus, aimed at the road ahead rather than the windshield, the mirror or
+    // the handlebar (Chrome on Android; iPhone browsers keep their own autofocus)
+    this.focusRoad();
     this.video.srcObject = this.stream;
     await this.video.play();
     this.canvas = document.createElement('canvas');
@@ -127,10 +163,25 @@ export class EvidenceCamera {
     try {
       await track.applyConstraints({ advanced: [advanced] });
       clearTimeout(this.refocus);
-      this.refocus = setTimeout(() => { if (caps.focusMode?.includes('continuous')) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}); }, 2500);
+      this.refocus = setTimeout(() => this.focusRoad(), 2500); // back to the road
       return !!advanced.pointsOfInterest;
     } catch { return false; }
   }
+
+  // Where the camera should keep focus when nothing is being followed: the road ahead, a little
+  // below the horizon, so continuous autofocus does not settle on a windshield, a raindrop on
+  // it, a mirror or the handlebar in the near field.
+  focusRoad(point = ROAD_FOCUS) {
+    const track = this.stream?.getVideoTracks()[0];
+    const caps = track?.getCapabilities?.() || {};
+    const advanced = {};
+    if (caps.pointsOfInterest !== undefined || 'pointsOfInterest' in caps) advanced.pointsOfInterest = [point];
+    if (caps.focusMode?.includes('continuous')) advanced.focusMode = 'continuous';
+    if (Object.keys(advanced).length) track.applyConstraints({ advanced: [advanced] }).catch(() => {});
+  }
+
+  // horizontal field of view of the stream (degrees), for distances from box sizes
+  fovDeg(vw, vh) { return fovFor(this.lens, vw, vh); }
 
   // Optical zoom toward a detected vehicle where the camera allows it (some Android phones;
   // iPhone Safari offers zoom only on recent iOS versions). Phone zoom always crops the CENTRE,

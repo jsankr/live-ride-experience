@@ -376,3 +376,71 @@ test('four sightings or stale observations cannot confirm an otherwise valid tra
   }
   for (let i = 4; i < 7; i++) assert.deepEqual(tr.update(i * 300, [], W, H, 20), []);
 });
+
+// ---- 2 Dec: parked two-wheelers and parts of our own vehicle ----
+// a scooter at the kerb, facing us, while GPS reads our speed 35 % low (it lags while we
+// accelerate): the numbers alone say "coming at us"
+function parkedScooter({ lit = false, rider = false, sampled = true, parkedLampChecks } = {}) {
+  const tr = createWrongSideTracker({ fovDeg: FOV, keep: 'left', ...(parkedLampChecks != null ? { parkedLampChecks } : {}) });
+  const own = 45, alerts = [];
+  for (let t = 0, d = 45; d > 4 && t < 20; t += 0.35, d = 45 - (own / 3.6) * t) {
+    const b = box('motorcycle', d, -0.6);
+    if (sampled) b.lit = lit;
+    if (rider) b.withRider = true;
+    alerts.push(...tr.update(t * 1000, [b], W, H, own * 0.6));
+  }
+  return { alerts, tr };
+}
+test('a parked scooter (lamp checked, no rider, no headlamp) is never flagged, even when GPS lags', () => {
+  const without = parkedScooter({ parkedLampChecks: Infinity });
+  assert.ok(without.alerts.length >= 1, 'the scenario does fool the speed check on its own');
+  const { alerts, tr } = parkedScooter();
+  assert.equal(alerts.length, 0);
+  assert.ok(tr.nearMisses.some((m) => m.reason === 'parked two-wheeler (no rider, no headlamp)') || tr.tracks.some((x) => x.decision?.reason === 'parked two-wheeler (no rider, no headlamp)'));
+});
+test('the parked rule needs evidence: a lamp never sampled, a rider, or a headlamp keeps the old decision', () => {
+  assert.ok(parkedScooter({ sampled: false }).alerts.length >= 1, 'too small to sample: no veto');
+  assert.ok(parkedScooter({ rider: true }).alerts.length >= 1, 'ridden: no veto');
+  assert.ok(parkedScooter({ lit: true }).alerts.length >= 1, 'headlamp on: no veto');
+});
+test('a wrong-side rider coming at us is still flagged when the lamp check sees no headlamp', () => {
+  const tr = createWrongSideTracker({ fovDeg: FOV, keep: 'left' });
+  const alerts = [];
+  for (let t = 0, d = 45; d > 4 && t < 20; t += 0.35, d = 45 - (55 / 3.6) * t) {
+    alerts.push(...tr.update(t * 1000, [{ ...box('motorcycle', d, -0.5), lit: false, withRider: true }], W, H, 35));
+  }
+  assert.equal(alerts.length, 1);
+});
+
+// a box that never moves while our speed goes 20 -> 45 km/h: the mirror / fairing / windshield
+const fixedBox = { class: 'car', score: 0.7, bbox: [40, 300, 120, 90] };
+test('a box that stays put while our speed changes is our own vehicle: masked, never tracked again', () => {
+  const tr = createWrongSideTracker({ fovDeg: FOV, keep: 'left' });
+  for (let t = 0; t <= 9; t += 0.35) tr.update(t * 1000, [{ ...fixedBox, bbox: [...fixedBox.bbox] }], W, H, 20 + 25 * (t / 9));
+  assert.equal(tr.masks.length, 1, 'learned as part of our vehicle');
+  tr.update(10000, [{ ...fixedBox, bbox: [...fixedBox.bbox] }], W, H, 45);
+  assert.equal(tr.tracks.length, 0, 'not tracked any more');
+  // a real vehicle elsewhere in the picture is still tracked
+  tr.update(10350, [box('car', 25, 0)], W, H, 45);
+  assert.equal(tr.tracks.length, 1);
+});
+test('a car ahead holding our exact speed (steady speed) is NOT mistaken for our own vehicle', () => {
+  const tr = createWrongSideTracker({ fovDeg: FOV, keep: 'left' });
+  for (let t = 0; t <= 9; t += 0.35) tr.update(t * 1000, [{ ...fixedBox, bbox: [...fixedBox.bbox] }], W, H, 40);
+  assert.equal(tr.masks.length, 0);
+  assert.equal(tr.tracks.length, 1);
+});
+
+// ---- wide-angle camera ----
+import { pickUltraWide, fovFor, ROAD_FOCUS } from '../public/js/reports.js';
+test('the ultra-wide back camera is picked from the browser device list; never a front camera', () => {
+  const cams = [{ label: 'Front Camera', deviceId: 'f' }, { label: 'Back Camera', deviceId: 'b' }, { label: 'Back Ultra Wide Camera', deviceId: 'uw' }];
+  assert.equal(pickUltraWide(cams).deviceId, 'uw');
+  assert.equal(pickUltraWide([{ label: 'Front Ultra Wide Camera', deviceId: 'fu' }, { label: 'Back Camera', deviceId: 'b' }]), null);
+  assert.equal(pickUltraWide([{ label: '', deviceId: 'x' }]), null, 'no labels before permission: default camera');
+});
+test('field of view follows the lens, so distances from box sizes stay right on the ultra-wide', () => {
+  assert.equal(fovFor('wide', 1920, 1080), 64); assert.equal(fovFor('wide', 1080, 1920), 48);
+  assert.equal(fovFor('ultra-wide', 1920, 1080), 104); assert.equal(fovFor('ultra-wide', 1080, 1920), 72);
+  assert.ok(ROAD_FOCUS.y >= 0.42 && ROAD_FOCUS.y <= 0.6, 'focus on the road just below the horizon');
+});

@@ -5,6 +5,7 @@ import { analyzeEvidence, loadDetector, readPlateCrop } from './evidence-analysi
 import { startAutoWatch } from './wrongside-watch.js';
 import { createYouTubePlayer, parseYouTubeLink, youTubeLinkIn } from './ytplayer.js';
 import { summarizeRoad, summarizeWrongSide, roadReportHtml, wrongSideReportHtml, blobToDataUrl, stampedSnapshot } from './ride-reports.js';
+import { createHudTrace, drawHudGraphs } from './hud-graphs.js';
 import { rideDetail, detailReportHtml, detailReportJpeg, recordedRouteSegments, routeEmptyMessage, fmtDur as fmtSpan } from './ride-detail.js';
 import { parseCommand, startVoice, voiceSupported, listenOnce, placeFromSpeech } from './voice.js';
 import { BUILD } from './build-id.js';
@@ -42,7 +43,7 @@ const G = 9.80665;
 
 // ---------------- settings ----------------
 const settings = (() => {
-  const def = { skin: DEFAULT_SKIN, camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcBurn: false, w3wKey: '', rawLog: true, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true };
+  const def = { skin: DEFAULT_SKIN, camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcBurn: false, w3wKey: '', rawLog: true, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true, wideLens: true, hudGraphs: true };
   try {
     const v = { ...def, ...JSON.parse(localStorage.getItem('ridelens.settings') || '{}') };
     if (!v.rawLogDefaultV2) { v.rawLog = true; v.rawLogDefaultV2 = true; }
@@ -221,6 +222,7 @@ let rawImu = null; // optional raw log: [dt ms, ax, ay, az, gx, gy, gz] (2 decim
 const r2 = (x) => (x == null ? null : Math.round(x * 100) / 100);
 const feedImu = (t, a, g) => {
   lastSeen.imu = Date.now(); analyzer.pushImu(t, a, g);
+  if (graphsOn) hudTrace.noteVert(analyzer.vertMs2);
   if (rawImu && recording) rawImu.push([t - rawImu.t0, r2(a.x), r2(a.y), r2(a.z), r2(g?.x), r2(g?.y), r2(g?.z)]);
 };
 const feedGps = (t, f) => { lastSeen.gps = Date.now(); analyzer.pushGps(t, f); };
@@ -240,6 +242,7 @@ function resetLive() {
 async function startRide() {
   if (recording) return;
   resetLive();
+  hudTrace.clear();
   rideId = uid();
   recording = true;
   rawImu = settings.rawLog ? Object.assign([], { t0: Date.now() }) : null;
@@ -522,6 +525,8 @@ bind('units', 'units');
 bind('rawLog', 'rawLog');
 bind('compact', 'compact');
 bind('camFullSet', 'camFull');
+bind('hudGraphsSet', 'hudGraphs', 'change', () => hudGraphs(immersive));
+bind('wideLens', 'wideLens', 'change', async () => { if (camOn) { await setCamera(false); await setCamera(true); } });
 bind('discreet', 'discreet');
 bind('keepSide', 'keepSide', 'change', () => { if (autoStop) { stopAuto(); startAuto(); } });
 bind('w3wKey', 'w3wKey', 'input');
@@ -1052,7 +1057,7 @@ async function setCamera(on) {
   $('camToggle').disabled = true;
   try {
     // 4K dashcam asks the camera for 3840x2160; browsers may deliver less (shown in the status)
-    if (on) { await camera.start(+settings.dcQuality >= 2160 && settings.dashcam ? { width: 3840, height: 2160 } : {}); } else camera.stop();
+    if (on) { await camera.start({ ...(+settings.dcQuality >= 2160 && settings.dashcam ? { width: 3840, height: 2160 } : {}), wide: settings.wideLens !== false }); } else camera.stop();
     camOn = on;
     evidenceLocation.camera(on);
     if (on) loadDetector().catch(() => {});
@@ -1071,8 +1076,27 @@ $('camToggle').addEventListener('click', async () => {
 });
 
 // ---------------- full-screen camera with transparent HUD ----------------
+// lean and road undulation on the camera HUD, 5 samples a second while a ride records
+const hudTrace = createHudTrace();
+let graphsOn = false, graphsWide = false, graphsTimer = null;
+function hudGraphs(on) {
+  graphsOn = on && settings.hudGraphs !== false;
+  const cv = $('hudGraphs');
+  clearInterval(graphsTimer);
+  if (cv) cv.hidden = !graphsOn;
+  if (!graphsOn || !cv) return;
+  graphsTimer = setInterval(() => {
+    if (!recording) { cv.hidden = true; return; }
+    cv.hidden = false;
+    hudTrace.add(Date.now(), analyzer.snapshot().lean ?? 0);
+    drawHudGraphs(cv, hudTrace, { wide: graphsWide });
+  }, 200);
+}
+$('hudGraphs')?.addEventListener('click', (e) => { e.stopPropagation(); graphsWide = !graphsWide; drawHudGraphs($('hudGraphs'), hudTrace, { wide: graphsWide }); });
+
 function setImmersive(on) {
   immersive = on;
+  hudGraphs(on);
   document.body.classList.toggle('immersive', on);
   // The controls must be inside camBox for native element fullscreen.
   if (on) $('hud').querySelector('.hud-lower').append($('musicFab'));
@@ -1337,6 +1361,7 @@ function startAuto() {
       return sn.speedSrc !== 'none' && Date.now() - (sn.fix?.t ?? 0) < 2500 ? sn.speedKmh : null;
     },
     focusOn: (nx, ny) => camera.focusAt(nx, ny),
+    getFovDeg: (vw, vh) => camera.fovDeg(vw, vh),
     // the moment a wrong-side vehicle is recognised (photos follow ~1-2 s later, when it is closest)
     onDetect: () => navigator.vibrate?.(60),
     onAlert: (d) => {
