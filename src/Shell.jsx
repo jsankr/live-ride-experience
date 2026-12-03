@@ -127,7 +127,7 @@ export function Shell() {
     </section>
 
     <section id="view-history" className="view" aria-label="History">
-      <div className="section-head"><h2>Ride history</h2><button className="ghost" id="importBtn">Import JSON</button><input type="file" id="importFile" accept="application/json" hidden /></div>
+      <div className="section-head"><h2>Ride history</h2><button className="ghost" id="importBtn">Import JSON</button><input type="file" id="importFile" accept="application/json,.json" hidden /></div>
       <article className="card hazard-card" id="hazardCard">
         <div className="card-head"><h3>Road hazard map · all rides</h3><span className="actions"><button className="ghost" id="hzGeo">GeoJSON</button><button className="ghost" id="hzCsv">CSV</button></span></div>
         <label className="check"><input type="checkbox" id="hzOld" /> <span>Include rides recorded with the old detector (before 25 Nov, 22:00 IST)</span></label>
@@ -136,6 +136,10 @@ export function Shell() {
         <p className="fine" id="hzSummary"></p>
         <ol className="hz-list" id="hzList"></ol>
         <p className="fine">Potholes and speed breakers from every saved ride, merged when they are within 15 m. A spot hit on several rides is more certain. Export GeoJSON or CSV (with Google Maps links) to attach to a municipal complaint.</p>
+      </article>
+      <article className="card" id="fuelCard">
+        <div className="card-head"><h3>Fuel · from Valam360</h3><span className="actions"><button className="ghost" id="fuelImport">Import fuel log</button><button className="ghost" id="fuelRemove" hidden>Remove</button></span></div>
+        <div id="fuelBody"><p className="fine" style={{ margin: 0 }}>In Valam360, open Expenses → Fuel log → Export for RideLens, then import the file here. Each ride then shows the fuel it used and what it cost.</p></div>
       </article>
       <div id="historyList" className="list"></div>
     </section>

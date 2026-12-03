@@ -220,6 +220,7 @@ ${infographic(d)}
 <section><h2>Route</h2>${routeSvg(d)}</section>
 <section><h2>Speed</h2>${chartSvg(d.speed, 'v', 'km/h', 'Speed')}</section>
 <section><h2>Elevation</h2>${chartSvg(d.elev, 'alt', 'm', 'Elevation')}</section>
+${d.fuel ? `<section><h2>Fuel</h2><div class="grid">${stat('Fuel used', `${d.fuel.used.toFixed(2)} ${esc(d.fuel.unit)}`)}${stat('Fuel cost', d.fuel.cost != null ? `₹${Math.round(d.fuel.cost)}` : '—')}${stat('Mileage', `${d.fuel.eff.toFixed(1)} km/${esc(d.fuel.unit)}`)}${stat('Cost per km', d.fuel.cpk != null ? `₹${d.fuel.cpk.toFixed(2)}` : '—')}</div><p class="muted" style="margin:8px 0 0">${esc(d.fuel.vehicle)}: ride distance at the mileage and cost per km from its Valam360 fuel log (full tank to full tank).</p></section>` : ''}
 <section><h2>Road</h2><div class="grid">${stat('Potholes', c.potholes)}${stat('Speed breakers', c.breakers)}${stat('Small bumps', c.smallBumps)}${stat('Rumble strips', c.strips)}${stat('Rough stretches', c.rough)}${stat('Roughness', d.roughness != null ? `${d.roughness} m/s²` : '—')}${stat('Mount shake', d.mountShake != null ? `${d.mountShake} m/s²` : '—')}</div></section>
 <section><h2>Riding</h2><div class="grid">${stat('Hard brakes', c.hardBrakes)}${stat('Hard accelerations', c.hardAccels)}${stat('Peak g', d.peakG != null ? `${d.peakG.toFixed(2)} g` : '—')}${stat('Max lean L / R', d.leanL || d.leanR ? `${Math.round(d.leanL || 0)}° / ${Math.round(d.leanR || 0)}°` : '—')}${stat('Smoothness', sc ? sc.smooth : '—')}${stat('Braking score', sc ? sc.braking : '—')}${stat('Crash / fall alerts', c.crashes + c.falls)}${stat('Recording pauses', c.pauses)}</div></section>
 <section><h2>Engine (OBD-II)</h2>${en ? `<div class="grid">${stat('Max coolant', en.maxCoolant != null ? `${en.maxCoolant} °C` : '—')}${stat('Gear shifts', en.shifts)}${stat('Clutch time', en.clutchPct != null ? `${en.clutchPct}%` : '—')}${stat('Avg shift', en.avgShiftMs != null ? `${en.avgShiftMs} ms` : '—')}${stat('Shifting score', sc?.shifting ?? '—')}${stat('Gears learned', en.gears)}</div>` : '<p class="muted" style="margin:0">No OBD-II adapter connected on this ride.</p>'}</section>
@@ -272,6 +273,7 @@ export async function detailReportJpeg(d, { quality = 0.9 } = {}) {
 
   // coverage
   font(30, 600); x.fillStyle = FG; x.fillText(`Recorded ${fmtDur(d.recordedMs)} of ${fmtDur(d.wallMs)} (${d.coveragePct}%)`, P, y);
+  if (d.fuel) { x.textAlign = 'right'; x.fillStyle = ACC; x.fillText(`Fuel ${d.fuel.used.toFixed(2)} ${d.fuel.unit}${d.fuel.cost != null ? ` · ₹${Math.round(d.fuel.cost)}` : ''}`, W - P, y); x.textAlign = 'left'; }
   y += 22; rr(P, y, W - 2 * P, 18, 9, LINE); rr(P, y, Math.max(18, ((W - 2 * P) * d.coveragePct) / 100), 18, 9, d.coveragePct < 80 ? WARN : ACC);
   y += 50;
 

@@ -7,6 +7,7 @@ import { createYouTubePlayer, parseYouTubeLink, youTubeLinkIn } from './ytplayer
 import { summarizeRoad, summarizeWrongSide, roadReportHtml, wrongSideReportHtml, blobToDataUrl, stampedSnapshot } from './ride-reports.js';
 import { createHudTrace, drawHudGraphs } from './hud-graphs.js';
 import { applyHudLayout, nextHudLayout, HUD_LAYOUT_NAMES } from './hud-layout.js';
+import { parseFuelExport, fuelStats, rideFuel, loadFuel, saveFuel } from './fuel.js';
 import { rideDetail, detailReportHtml, detailReportJpeg, recordedRouteSegments, routeEmptyMessage, fmtDur as fmtSpan } from './ride-detail.js';
 import { parseCommand, startVoice, voiceSupported, listenOnce, placeFromSpeech } from './voice.js';
 import { BUILD } from './build-id.js';
@@ -299,7 +300,30 @@ async function stopRide() {
 
 // ---- end of ride: detailed report, saved as an image (gallery / Photos) or an HTML file ----
 const rideFileDay = (ride) => stamp(ride.summary.startT).slice(0, 16).replace(' ', '_').replace(':', '-');
-async function rideDetailFor(ride) { return rideDetail(ride, await rideWrongSide(ride)); }
+async function rideDetailFor(ride) { return withFuel(rideDetail(ride, await rideWrongSide(ride))); }
+// ---- fuel: the bike's mileage and cost per km from the Valam360 fuel log ----
+let fuelLog = loadFuel();
+const fuelNow = () => (fuelLog ? { log: fuelLog, stats: fuelStats(fuelLog.fillUps) } : null);
+function withFuel(d) {
+  const f = fuelNow(); const r = f && rideFuel(d.km, f.stats);
+  if (r) d.fuel = { ...r, unit: f.log.vehicle.unit, vehicle: f.log.vehicle.name, eff: f.stats.avgEff, cpk: f.stats.cpk };
+  return d;
+}
+const fuelText = (fu) => `${fu.used.toFixed(2)} ${fu.unit}${fu.cost != null ? ` · ₹${Math.round(fu.cost)}` : ''}`;
+function renderFuel() {
+  const f = fuelNow(); $('fuelRemove').hidden = !f;
+  if (!f) return;
+  const { log: { vehicle: v, fillUps }, stats: s } = f;
+  const stat = (l, val) => `<div class="stat"><b>${val}</b><span class="muted">${l}</span></div>`;
+  $('fuelBody').innerHTML = `<p style="margin:0 0 8px"><b>${esc(v.name)}</b> <span class="muted">${esc(v.fuel)}${v.grade ? ' ' + esc(v.grade) : ''}${v.reg ? ' · ' + esc(v.reg) : ''} · ${fillUps.length} fill-ups</span></p>
+    <div class="row" style="gap:16px;flex-wrap:wrap">${stat(`km/${v.unit}`, s.avgEff ? s.avgEff.toFixed(1) : '—')}${stat('₹ per km', s.cpk != null ? s.cpk.toFixed(2) : '—')}${stat(`latest ₹/${v.unit}`, s.lastPrice ? s.lastPrice.toFixed(2) : '—')}</div>
+    <p class="fine" style="margin:8px 0 0">${s.avgEff ? `Full tank to full tank, the same as Valam360. Latest fill-up ${esc(s.lastDate)}.` : 'Mileage needs two full-tank fill-ups in Valam360.'} Re-import after new fill-ups.</p>`;
+}
+async function importFuelFile(text) {
+  fuelLog = parseFuelExport(text); saveFuel(fuelLog); renderFuel(); renderHistory();
+  const s = fuelStats(fuelLog.fillUps);
+  toast(s.avgEff ? `Fuel log imported: ${s.avgEff.toFixed(1)} km/${fuelLog.vehicle.unit}` : 'Fuel log imported (mileage after two full tanks)', 4000);
+}
 // iPhone: the share sheet's "Save Image" puts it in Photos. Android: the share sheet offers
 // Photos / Gallery / Drive. Elsewhere (or if sharing is unavailable) it downloads.
 async function saveImage(name, blob) {
@@ -328,7 +352,7 @@ async function showRideDone(ride) {
   const url = img ? URL.createObjectURL(img) : '';
   dlg.innerHTML = `<form method="dialog" class="sheet-body">
     <div class="card-head"><h3>Ride report</h3><button class="ghost" value="close">Close</button></div>
-    <p class="muted" style="margin:0">${fmtDist(d.km)} · ${fmtSpan(d.wallMs)} · recorded ${d.coveragePct}% · ${d.counts.potholes} potholes · ${d.counts.hardBrakes} hard brakes · ${d.wrong.total} wrong-side</p>
+    <p class="muted" style="margin:0">${fmtDist(d.km)} · ${fmtSpan(d.wallMs)} · recorded ${d.coveragePct}% · ${d.counts.potholes} potholes · ${d.counts.hardBrakes} hard brakes · ${d.wrong.total} wrong-side${d.fuel ? ` · ⛽ ${fuelText(d.fuel)}` : ''}</p>
     ${d.notes.length ? `<p class="banner" style="margin:0">${esc(d.notes[0])}</p>` : ''}
     ${url ? `<img src="${url}" alt="Ride report image" class="ride-done-img">` : ''}
     <div class="row"><button type="button" data-save="jpg">Save image (JPG)</button><button type="button" class="ghost" data-save="html">Save HTML report</button></div>
@@ -1001,7 +1025,7 @@ async function renderHistory() {
     return `<div class="item ride-item" data-id="${r.id}" role="button" tabindex="0">
       <span class="ride-badge" style="color:var(--status-${st})">${sc ?? '—'}</span>
       <span><b>${new Date(s.startT).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</b><br>
-      <span class="muted">${fmtDist(s.distanceKm)} · ${fmtDur(s.endT - s.startT)} · ${s.potholes} potholes · ${s.hardBrakes} hard brakes</span></span>
+      <span class="muted">${fmtDist(s.distanceKm)} · ${fmtDur(s.endT - s.startT)} · ${s.potholes} potholes · ${s.hardBrakes} hard brakes${(() => { const fu = fuelNow() && rideFuel(s.distanceKm, fuelNow().stats); return fu ? ' · ⛽ ' + fuelText({ ...fu, unit: fuelLog.vehicle.unit }) : ''; })()}</span></span>
       <button class="ghost" data-del="${r.id}" aria-label="Delete ride">✕</button></div>`;
   }).join('');
   list.onclick = async (e) => {
@@ -1015,9 +1039,22 @@ async function renderHistory() {
 $('importBtn').addEventListener('click', () => $('importFile').click());
 $('importFile').addEventListener('change', async (e) => {
   const f = e.target.files[0]; if (!f) return;
-  try { const ride = JSON.parse(await f.text()); if (!ride.summary) throw new Error('Not a RideLens ride'); ride.id ||= uid(); await db.put('rides', ride); renderHistory(); toast('Imported'); }
-  catch (err) { toast(err.message); }
+  e.target.value = '';
+  try {
+    const text = await f.text(); const ride = JSON.parse(text);
+    if (ride?.format === 'valam360-fuel') return await importFuelFile(text); // the fuel export works here too
+    if (!ride.summary) throw new Error('Not a RideLens ride'); ride.id ||= uid(); await db.put('rides', ride); renderHistory(); toast('Imported');
+  } catch (err) { toast(err.message); }
 });
+const fuelInput = Object.assign(document.createElement('input'), { type: 'file', accept: 'application/json,.json', hidden: true });
+document.body.append(fuelInput);
+$('fuelImport').addEventListener('click', () => fuelInput.click());
+fuelInput.addEventListener('change', async () => {
+  const f = fuelInput.files[0]; fuelInput.value = ''; if (!f) return;
+  try { await importFuelFile(await f.text()); } catch (err) { toast(err.message, 5000); }
+});
+$('fuelRemove').addEventListener('click', () => { if (!confirm('Remove the fuel log from RideLens?')) return; fuelLog = null; saveFuel(null); $('fuelBody').innerHTML = '<p class="fine" style="margin:0">Fuel log removed.</p>'; renderFuel(); renderHistory(); });
+renderFuel();
 
 // ---------------- wrong-side reporting ----------------
 const camera = new EvidenceCamera($('camVideo'));
