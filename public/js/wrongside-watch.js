@@ -481,6 +481,26 @@ export function createSubjectFollower({ followS = 2.5, keepShots = 6 } = {}) {
   };
 }
 
+// ---------- detector log ("black box") ----------
+// One compact record per check: everything the detector returned and what the tracker decided,
+// so a ride can be replayed later against the same tracker (scripts/replay-watch.mjs) and lined
+// up with the dashcam video by time. About 200-400 bytes a check: a 45-minute ride is ~2-4 MB.
+export const WATCH_LOG_MAX = 20000;
+export function watchLogEntry({ tMs, ownKmh, inferMs, fovDeg, fw, fh, regions, preds, tracks }) {
+  const r = (v) => Math.round(v * 10) / 10;
+  return {
+    t: Math.round(tMs), v: ownKmh == null ? null : r(ownKmh), ms: Math.round(inferMs), fov: Math.round(fovDeg), fw: Math.round(fw), fh: Math.round(fh),
+    reg: regions.map((g) => g.map(Math.round)),
+    // [class, score, x, y, w, h, tile index, rear lamps (1/0/null), headlamp (1/0/null), with rider]
+    det: preds.map((p) => [p.class, Math.round(p.score * 100) / 100, ...p.bbox.map(r), Math.max(0, regions.findIndex((g) => p.tile && Math.round(g[0]) === Math.round(p.tile[0]) && Math.round(g[1]) === Math.round(p.tile[1]))),
+      p.rear == null ? null : +p.rear, p.lit == null ? null : +p.lit, p.withRider ? 1 : 0]),
+    // [track id, class, sightings, distance m, lateral m, reason, closing km/h, sure km/h, needed km/h, fired]
+    trk: tracks.filter((tr) => tr.last.t * 1000 >= tMs - 1).map((tr) => { const dc = tr.decision || {};
+      return [tr.id, tr.cls, tr.obs.length, tr.last.d == null ? null : r(tr.last.d), tr.last.lateral == null ? null : r(tr.last.lateral), dc.t != null && Math.abs(dc.t * 1000 - tMs) < 2 ? dc.reason : null,
+        dc.closingKmh ?? null, dc.sureKmh ?? null, dc.neededKmh ?? null, tr.fired ? 1 : 0]; }),
+  };
+}
+
 export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, keep = 'left', onAlert, onDetect, onStatus, focusOn, getFovDeg = null, isPaused = () => false, isDiscreet = () => false }) {
   let stopped = false, frames = 0, lastStatus = 0, lastFocus = 0;
   const tracker = createWrongSideTracker({ keep });
@@ -495,6 +515,7 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
   const started = performance.now();
   // ride diagnostics: how often the road was checked, how long each check took, what was seen
   const stats = { checks: 0, inferMsSum: 0, maxGapMs: 0, lastCheck: null, alerts: 0, vehiclesSeen: 0, lastIds: new Set() };
+  const log = []; // detector log, one entry per check (see watchLogEntry)
 
   const encode = (src, [x, y, w, h], maxSide, quality) => {
     const sc = Math.min(1, maxSide / Math.max(w, h));
@@ -576,6 +597,10 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
       tracker.config.fovDeg = getFovDeg?.(vw, vh) ?? (vw >= vh ? 64 : 48); // the ultra-wide lens sees ~104° / 72°
       if (stopped) return;
       const alerts = tracker.update(tNow * 1000, preds, fw, fh, own, [main[0] * k, main[1] * k, main[2] * k, main[3] * k]);
+      try {
+        log.push(watchLogEntry({ tMs: tNow * 1000, ownKmh: own, inferMs: lastInferMs, fovDeg: tracker.config.fovDeg, fw, fh, regions: regions.map(([x, y, w, h]) => [x * k, y * k, w * k, h * k]), preds, tracks: tracker.tracks }));
+        if (log.length > WATCH_LOG_MAX) log.splice(0, log.length - WATCH_LOG_MAX);
+      } catch { /* the log never stops the watcher */ }
       for (const tr of tracker.tracks) if (!stats.lastIds.has(tr.id) && tr.obs.length >= 2) { stats.lastIds.add(tr.id); stats.vehiclesSeen++; }
       if (stats.lastIds.size > 500) stats.lastIds = new Set([...stats.lastIds].slice(-200));
       drawOverlay(overlay, { width: fw, height: fh }, tracker.tracks, alerts, isDiscreet());
@@ -616,6 +641,7 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
     checksPerS: +(stats.checks / Math.max(1, (performance.now() - started) / 1000)).toFixed(2),
     avgInferMs: stats.checks ? Math.round(stats.inferMsSum / stats.checks) : null, maxGapMs: Math.round(stats.maxGapMs),
     vehiclesSeen: stats.vehiclesSeen, alerts: stats.alerts, nearMisses: tracker.nearMisses.slice(-25),
+    keep, log: log.slice(),
   });
   return stop;
 }
@@ -648,4 +674,26 @@ function drawOverlay(overlay, frame, tracks, alerts, discreet = false) {
     ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(x, Math.max(0, y - 20), ctx.measureText(label).width + 10, 20);
     ctx.fillStyle = '#fff'; ctx.fillText(label, x + 5, Math.max(14, y - 5));
   }
+}
+
+// Replays a detector log (watchLogEntry records) through a fresh tracker: the same alerts as on
+// the ride, or, with changed options, what a changed tracker would have done on that ride.
+// Returns the alerts and, per track, every decision with its time, for "why was X not flagged".
+export function replayWatchLog(log, { keep = 'left', ...options } = {}) {
+  const tracker = createWrongSideTracker({ keep, ...options });
+  const alerts = [], byTrack = new Map();
+  for (const e of log) {
+    tracker.config.fovDeg = e.fov;
+    const preds = e.det.map(([cls, score, x, y, w, h, ti, rear, lit]) => ({
+      class: cls, score, bbox: [x, y, w, h], tile: e.reg[ti] ?? e.reg[0],
+      rear: rear == null ? null : !!rear, lit: lit == null ? null : !!lit,
+    }));
+    for (const a of tracker.update(e.t, preds, e.fw, e.fh, e.v, e.reg[0])) alerts.push({ ...a, t: e.t });
+    for (const tr of tracker.tracks) {
+      if (!tr.decision || tr.decision.t * 1000 < e.t - 1) continue;
+      const list = byTrack.get(tr.id) ?? []; byTrack.set(tr.id, list);
+      list.push({ t: e.t, cls: tr.cls, ...tr.decision });
+    }
+  }
+  return { alerts, tracks: byTrack };
 }

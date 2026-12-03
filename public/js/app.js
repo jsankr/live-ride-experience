@@ -45,7 +45,7 @@ const G = 9.80665;
 
 // ---------------- settings ----------------
 const settings = (() => {
-  const def = { skin: DEFAULT_SKIN, camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcBurn: false, w3wKey: '', rawLog: true, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true, wideLens: true, hudGraphs: true, hudLayout: 'full' };
+  const def = { skin: DEFAULT_SKIN, camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcBurn: false, w3wKey: '', rawLog: true, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true, wideLens: true, hudGraphs: true, hudLayout: 'full', keepRideVideo: true };
   try {
     const v = { ...def, ...JSON.parse(localStorage.getItem('ridelens.settings') || '{}') };
     if (!v.rawLogDefaultV2) { v.rawLog = true; v.rawLogDefaultV2 = true; }
@@ -287,7 +287,10 @@ async function stopRide() {
   await db.put('rides', ride);
   // storage SOP: after the ride keep the reports and incident footage, not hours of plain video
   let note = '';
-  if (settings.compact) {
+  if (settings.keepRideVideo !== false) {
+    const kept = (await db.all('clips')).filter((c) => c.end >= ride.summary.startT);
+    if (kept.length) note = ` · ${(kept.reduce((a, c) => a + c.size, 0) / 1e9).toFixed(1)} GB of ride video kept ${settings.dcDays || 5} days for analysis`;
+  } else if (settings.compact) {
     const clips = (await db.all('clips')).filter((c) => c.start >= ride.summary.startT - 60000 && !c.locked);
     for (const c of clips) { await db.del('clipData', c.id); await db.del('clips', c.id); }
     if (clips.length) note = ` · freed ${(clips.reduce((a, c) => a + c.size, 0) / 1e6).toFixed(0)} MB of plain video, incident clips kept`;
@@ -549,6 +552,7 @@ bind('serverToken', 'serverToken', 'input');
 bind('units', 'units');
 bind('rawLog', 'rawLog');
 bind('compact', 'compact');
+bind('keepRideVideo', 'keepRideVideo');
 bind('camFullSet', 'camFull');
 bind('hudGraphsSet', 'hudGraphs', 'change', () => hudGraphs(immersive));
 bind('hudLayoutSet', 'hudLayout', 'change', () => setHudLayout(settings.hudLayout));
@@ -634,15 +638,52 @@ async function wireRideDocs(ride) {
   if (!$('rideDocsInfo')) return;
   $('rideDocsInfo').textContent = `${sum.counts.potholes} potholes · ${sum.counts.bumps} breakers · ${reps.length} wrong-side`;
   $('wsDocBtn').textContent = `Wrong-side report (${reps.length})`;
+  packInfo(ride);
+  for (const id of ['apFrom', 'apTo']) if ($(id)) $(id).onchange = () => packInfo(ride);
   $('rideDocs').onclick = async (e) => {
     const kind = e.target.closest('[data-doc]')?.dataset.doc; if (!kind) return;
     const day = rideFileDay(ride);
     if (kind === 'detail-jpg' || kind === 'detail-html') { try { await exportDetail(ride, kind === 'detail-jpg' ? 'jpg' : 'html'); } catch (err) { toast(err.message || 'Could not save', 4000); } return; }
     if (kind === 'road') return shareDoc(`RideLens_road_${day}.html`, roadReportHtml(ride, sum));
+    if (kind === 'pack') return shareAnalysisPack(ride);
     toast('Preparing snapshots…');
     const wsum = summarizeWrongSide(reps.filter((r) => r.status !== 'dismissed'));
     shareDoc(`RideLens_wrong-side_${day}.html`, wrongSideReportHtml(ride, wsum, await reportImages(wsum.list)));
   };
+}
+// ---- analysis pack: the dashcam video of part of a ride + the detector log, to work out why
+// a wrong-side rider was missed (the log replays through the same tracker: scripts/replay-watch.mjs)
+const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+function packWindow(ride) {
+  const day = new Date(ride.summary.startT);
+  const at = (v) => { const [h, m] = (v || '00:00').split(':').map(Number); const d = new Date(day); d.setHours(h, m, 0, 0); return d.getTime(); };
+  const from = at($('apFrom')?.value), to = at($('apTo')?.value) + 59999;
+  return [from, Math.max(from, to)];
+}
+async function packClips(ride) {
+  const [from, to] = packWindow(ride);
+  return { from, to, clips: (await db.all('clips')).filter((c) => c.end >= from && c.start <= to).sort((a, b) => a.start - b.start) };
+}
+async function packInfo(ride) {
+  const el = $('apInfo'); if (!el) return;
+  const { clips } = await packClips(ride);
+  const log = (ride.watch || []).reduce((a, w) => a + (w.log?.length || 0), 0);
+  el.textContent = `${clips.length ? `${clips.length} video clip${clips.length > 1 ? 's' : ''}, ${(clips.reduce((a, c) => a + c.size, 0) / 1e6).toFixed(0)} MB` : 'No video kept for this time (turn on Setup → Keep the whole ride video)'} · detector log: ${log ? `${log} checks` : 'not recorded on this ride'}. Pick the minutes where you saw wrong-side riders.`;
+}
+async function shareAnalysisPack(ride) {
+  const { from, to, clips } = await packClips(ride);
+  const inWin = (t) => t >= from - 5000 && t <= to + 5000;
+  const watch = (ride.watch || []).map((w) => ({ ...w, log: (w.log || []).filter((e) => inWin(e.t)) }));
+  const pack = { format: 'ridelens-analysis', version: 1, window: { from, to }, ride: { id: ride.id, summary: ride.summary, detector: ride.detector,
+    track: (ride.track || []).filter((p) => inWin(p.t)), events: (ride.events || []).filter((e) => inWin(e.t)), watch },
+    clips: clips.map((c) => ({ name: c.name, start: c.start, end: c.end })), reports: (await rideWrongSide(ride)).filter((r) => inWin(r.t)).map((r) => ({ t: r.t, auto: r.auto, status: r.status })) };
+  const files = [new File([JSON.stringify(pack)], `RideLens_analysis_${stamp(from).replace(' ', '_').replace(/:/g, '-')}.json`, { type: 'application/json' })];
+  for (const c of clips) { const blob = await db.get('clipData', c.id); if (blob) files.push(new File([blob], c.name, { type: c.mime })); }
+  if (files.length === 1) toast('No video kept for this time: sharing the detector log only', 4000);
+  try {
+    if (navigator.canShare?.({ files })) await navigator.share({ files, title: 'RideLens analysis pack' });
+    else for (const f of files) download(f.name, f);
+  } catch (e) { if (e?.name !== 'AbortError') toast(e.message || 'Could not share', 4000); }
 }
 async function reportImages(list) {
   const out = {};
@@ -819,6 +860,8 @@ function renderReport(ride) {
       <div class="card-head"><h3>Ride reports</h3><span class="muted" id="rideDocsInfo"></span></div>
       <div class="row"><button data-doc="detail-jpg">Ride report image</button><button data-doc="detail-html" class="ghost">Ride report HTML</button></div>
       <div class="row"><button data-doc="road" class="ghost">Road report</button><button data-doc="ws" id="wsDocBtn" class="ghost">Wrong-side report</button></div>
+      <div class="row analysis-pack"><span>Analysis pack</span><label>from <input type="time" id="apFrom" value="${hhmm(s.startT)}"></label><label>to <input type="time" id="apTo" value="${hhmm(s.endT ?? s.startT)}"></label><button data-doc="pack" class="ghost">Share video + detector log</button></div>
+      <p class="fine" id="apInfo"></p>
       <p class="fine">Ride report: everything measured on this ride (route, speed, elevation, road, riding, engine, events), as an image for Photos / Gallery or an HTML file. Road and wrong-side reports: the potholes and the wrong-side vehicles (snapshots, plate, GPS) for traffic police. Save from the share sheet.</p>
     </article>
     ${s.imuBunchedPct != null && s.imuBunchedPct >= 30 ? `<p class="banner">The phone was too busy to keep up: ${s.imuBunchedPct}% of motion readings arrived bunched together (camera, dashcam and detector at once). Timings were rebuilt from the sensor rate; if this repeats, record the dashcam at 1080p.</p>` : ''}
