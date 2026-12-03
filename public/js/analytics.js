@@ -58,6 +58,12 @@ export const DEFAULTS = {
   stripAmpRatio: 2.2,       // ...of similar height (tallest / smallest)
   impactLookMs: 700,        // look this far past a hit (was 400: too short to see a strip's further bars at 50+ km/h)
   stripHoldMs: 2500,        // further hits of the same strip within this are swallowed
+  // ...and the bars must be evenly spaced, and far enough apart to be bars. A loose mount
+  // rings after one hit with peaks 30-50 ms apart (0.2-0.5 m at town speeds) at uneven gaps:
+  // on 3 Dec that turned 22 single hits into "rumble strips" (28 logged, ~6 real).
+  stripEvenTol: 0.35,       // gaps within this fraction of the median gap count as even
+  stripEvenGaps: 4,         // at least this many even gaps
+  stripMinGapM: 0.6,        // median gap between bars, in metres at the current speed
   roughCount: 3,            // this many unexplained jolts within roughWindowMs = a rough stretch
   roughWindowMs: 10000,
   hardBrake: 0.35 * G,      // m/s^2
@@ -493,7 +499,25 @@ export function createAnalyzer(options = {}) {
       else if (x.v < 0.5 * peakMin) armed = true;
     }
     const ampRatio = peaks.length ? Math.max(...peaks.map((x) => x.v)) / Math.min(...peaks.map((x) => x.v)) : Infinity;
-    const strip = peaks.length >= cfg.stripMinPeaks && ampRatio <= cfg.stripAmpRatio;
+    // evenly spaced: hit to hit, or (front and rear wheel both hitting each bar, so the gaps
+    // alternate short-long) every second hit
+    const even = (gs, need, minM) => {
+      if (gs.length < need) return false;
+      const med = [...gs].sort((a, b) => a - b)[gs.length >> 1];
+      return gs.filter((d) => Math.abs(d - med) <= cfg.stripEvenTol * med).length >= need && (med / 1000) * (nowKmh / 3.6) >= minM;
+    };
+    const gaps = peaks.slice(1).map((x, i) => x.t - peaks[i].t);
+    const gaps2 = peaks.slice(2).map((x, i) => x.t - peaks[i].t);
+    const evenBars = even(gaps, cfg.stripEvenGaps, cfg.stripMinGapM) || even(gaps2, cfg.stripEvenGaps - 1, 2 * cfg.stripMinGapM);
+    const manyPeaks = peaks.length >= cfg.stripMinPeaks && ampRatio <= cfg.stripAmpRatio;
+    const strip = manyPeaks && evenBars;
+    // many similar peaks at uneven gaps: the mount ringing after a hit. Not a strip, and its
+    // shape says nothing reliable about the road (it used to be logged as a rumble strip)
+    if (manyPeaks && !evenBars && !breakerLike && p.t >= s.stripUntil) { // (a hump the rider slowed for and climbed is a breaker, ringing or not)
+      s.rejected.ringing = (s.rejected.ringing || 0) + 1;
+      cfg.onClassify?.({ t: p.t, kind: null, reason: 'mount-ringing', kmh: nowKmh, was: kind, breakerLike, slowed, climbed, dip, quiet, prominence });
+      return;
+    }
     if (p.t < s.stripUntil) { // the rest of a strip already logged
       s.stripUntil = p.t + cfg.stripHoldMs; s.rejected.strip++;
       cfg.onClassify?.({ t: p.t, kind: null, reason: 'strip-continues', kmh: nowKmh });

@@ -33,7 +33,7 @@ export function summarizeRoad(ride) {
     avgKmh: s.avgSpeedKmh, maxKmh: s.maxSpeedKmh, score: s.scores?.overall ?? null,
     road, hazardsPerKm: perKm == null ? null : +perKm.toFixed(2),
     potholes, bumps, rough, brakes, crashes, falls, notes,
-    counts: { potholes: potholes.length, bumps: bumps.length, rough: rough.length, hardBrakes: brakes.length, hardAccels: s.hardAccels ?? 0, crashes: crashes.length, falls: falls.length },
+    counts: { potholes: potholes.length, bumps: bumps.length, breakers: bumps.filter((e) => e.form !== 'small' && e.form !== 'strip').length, smallBumps: bumps.filter((e) => e.form === 'small').length, strips: bumps.filter((e) => e.form === 'strip').length, rough: rough.length, hardBrakes: brakes.length, hardAccels: s.hardAccels ?? 0, crashes: crashes.length, falls: falls.length },
   };
 }
 
@@ -96,7 +96,7 @@ export function roadReportHtml(ride, sum = summarizeRoad(ride)) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RideLens road report ${esc(fmtDT(sum.startT))}</title><style>${CSS}</style></head><body><main>
 <header><h1>Road report</h1><div class="muted">${esc(fmtDT(sum.startT))} · ${sum.km.toFixed(1)} km · ${fmtDur(sum.durationMs)} · avg ${Math.round(sum.avgKmh)} / max ${Math.round(sum.maxKmh)} km/h</div></header>
 <section><h2>How the ride was</h2><p><b>${esc(sum.road)}</b>${sum.hazardsPerKm != null ? ` · ${sum.hazardsPerKm} potholes or rough stretches per km` : ''}${sum.score != null ? ` · ride score ${sum.score}/100` : ''}</p>
-<div class="grid"><div class="stat"><b>${c.potholes}</b>potholes</div><div class="stat"><b>${c.bumps}</b>breakers / bumps / strips</div><div class="stat"><b>${c.rough}</b>rough stretches</div><div class="stat"><b>${c.hardBrakes}</b>hard brakes</div><div class="stat"><b>${c.hardAccels}</b>hard accelerations</div><div class="stat"><b>${c.crashes + c.falls}</b>crash / fall alerts</div></div></section>
+<div class="grid"><div class="stat"><b>${c.potholes}</b>potholes</div><div class="stat"><b>${c.breakers}</b>speed breakers</div><div class="stat"><b>${c.smallBumps + c.strips}</b>small bumps / rumble strips</div><div class="stat"><b>${c.rough}</b>rough stretches</div><div class="stat"><b>${c.hardBrakes}</b>hard brakes</div><div class="stat"><b>${c.hardAccels}</b>hard accelerations</div><div class="stat"><b>${c.crashes + c.falls}</b>crash / fall alerts</div></div></section>
 ${sum.notes.map((n) => `<p class="note">${esc(n)}</p>`).join('')}
 ${routeSvg(ride, [...sum.potholes.map((e) => ({ ...e, color: '#c62828', title: `Pothole ${e.severity}` })), ...sum.bumps.map((e) => ({ ...e, color: '#b26a00', title: 'Speed breaker' }))])}
 <section><h2>Potholes (${c.potholes})</h2>${rows(sum.potholes, [['#', (e, i) => i + 1], ['Time', (e) => fmtT(e.t)], ['Severity', (e) => `<span class="pill ${esc(e.severity)}">${esc(e.severity)}</span>`], ['Jolt', (e) => `${e.p2pG} g`], ['Your speed', (e) => `${Math.round(e.speedKmh)} km/h`], ['Location', where]])}</section>
