@@ -315,7 +315,7 @@ function renderFuel() {
   if (!f) return;
   const { log: { vehicle: v, fillUps }, stats: s } = f;
   const stat = (l, val) => `<div class="stat"><b>${val}</b><span class="muted">${l}</span></div>`;
-  $('fuelBody').innerHTML = `<p style="margin:0 0 8px"><b>${esc(v.name)}</b> <span class="muted">${esc(v.fuel)}${v.reg ? ' · ' + esc(v.reg) : ''} · ${fillUps.length} fill-ups</span></p>
+  $('fuelBody').innerHTML = `<p style="margin:0 0 8px"><b>${esc(v.name)}</b> <span class="muted">${esc(v.fuel)}${v.grade ? ' ' + esc(v.grade) : ''}${v.reg ? ' · ' + esc(v.reg) : ''} · ${fillUps.length} fill-ups</span></p>
     <div class="row" style="gap:16px;flex-wrap:wrap">${stat(`km/${v.unit}`, s.avgEff ? s.avgEff.toFixed(1) : '—')}${stat('₹ per km', s.cpk != null ? s.cpk.toFixed(2) : '—')}${stat(`latest ₹/${v.unit}`, s.lastPrice ? s.lastPrice.toFixed(2) : '—')}</div>
     <p class="fine" style="margin:8px 0 0">${s.avgEff ? `Full tank to full tank, the same as Valam360. Latest fill-up ${esc(s.lastDate)}.` : 'Mileage needs two full-tank fill-ups in Valam360.'} Re-import after new fill-ups.</p>`;
 }

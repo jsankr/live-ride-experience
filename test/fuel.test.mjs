@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseFuelExport, fuelStats, rideFuel, loadFuel, saveFuel } from '../public/js/fuel.js';
 
 const file = {
-  format: 'valam360-fuel', version: 1, vehicle: { name: 'T120', kind: 'Bike', fuel: 'Petrol', unit: 'L', reg: 'TN09AB1234' },
+  format: 'valam360-fuel', version: 1, vehicle: { name: 'T120', kind: 'Bike', fuel: 'Petrol', unit: 'L', reg: 'TN09AB1234', grade: '95 RON' },
   fillUps: [
     { date: '2026-11-01', odo: 10000, qty: 12, price: 101, total: 1212, full: true, station: 'Indian Oil' },
     { date: '2026-11-08', odo: 10150, qty: 4, price: 102, total: 408, full: false, station: 'HPCL' },
@@ -13,7 +13,7 @@ const file = {
 
 test('a Valam360 export is read; anything else is refused with a reason', () => {
   const f = parseFuelExport(JSON.stringify(file));
-  assert.equal(f.vehicle.name, 'T120'); assert.equal(f.fillUps.length, 3);
+  assert.equal(f.vehicle.name, 'T120'); assert.equal(f.vehicle.grade, '95 RON'); assert.equal(f.fillUps.length, 3);
   assert.throws(() => parseFuelExport('{"rides":[]}'), /Not a Valam360 fuel export/);
   assert.throws(() => parseFuelExport('not json'), /Not a JSON file/);
   assert.throws(() => parseFuelExport({ ...file, version: 2 }), /newer Valam360/);

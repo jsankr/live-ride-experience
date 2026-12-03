@@ -10,11 +10,11 @@ export function parseFuelExport(text) {
   if (!j || j.format !== 'valam360-fuel') throw new Error('Not a Valam360 fuel export (use Fuel log → Export for RideLens in Valam360)');
   if (j.version > 1) throw new Error('Made by a newer Valam360: update RideLens');
   const fillUps = (Array.isArray(j.fillUps) ? j.fillUps : [])
-    .map((f) => ({ date: String(f.date || ''), odo: Number(f.odo), qty: Number(f.qty), price: Number(f.price), total: Number(f.total), full: !!f.full, station: String(f.station || '').slice(0, 60) }))
+    .map((f) => ({ date: String(f.date || ''), odo: Number(f.odo), qty: Number(f.qty), price: Number(f.price), total: Number(f.total), full: !!f.full, station: String(f.station || '').slice(0, 60), grade: String(f.grade || '').slice(0, 20) }))
     .filter((f) => /^\d{4}-\d{2}-\d{2}$/.test(f.date) && f.odo > 0 && f.qty > 0);
   if (!fillUps.length) throw new Error('The file has no fill-ups');
   const v = j.vehicle || {};
-  return { vehicle: { name: String(v.name || 'Vehicle').slice(0, 40), kind: String(v.kind || ''), fuel: String(v.fuel || 'Petrol'), unit: ['L', 'kg', 'kWh'].includes(v.unit) ? v.unit : 'L', reg: String(v.reg || '').slice(0, 15) }, fillUps, importedAt: Date.now(), exportedAt: j.exportedAt || null };
+  return { vehicle: { name: String(v.name || 'Vehicle').slice(0, 40), kind: String(v.kind || ''), fuel: String(v.fuel || 'Petrol'), unit: ['L', 'kg', 'kWh'].includes(v.unit) ? v.unit : 'L', reg: String(v.reg || '').slice(0, 15), grade: String(v.grade || '').slice(0, 20) }, fillUps, importedAt: Date.now(), exportedAt: j.exportedAt || null };
 }
 
 // Full-to-full: distance between two full fills ÷ fuel added after the first (partials count
