@@ -43,8 +43,9 @@ export function createSimulator({ startT = null, seed = 7, startLat = 12.9716, s
 
   const RATIOS = [120, 80, 60, 48, 40]; // rpm per km/h for gears 1..5
   const IDLE = 1300;
+  const t0 = startT ?? Date.now(); // the clock riders see; the road itself is shaped by time since the start
   const st = {
-    t: startT ?? Date.now(), v: 0, a: 0, gear: 1, rpm: IDLE,
+    t: t0, v: 0, a: 0, gear: 1, rpm: IDLE,
     clutch: null, // {t0, dur, from, to, rpm0}
     heading: 30, yaw: 0, yawUntil: 0, lean: 0,
     lat: startLat, lon: startLon, alt: 920,
@@ -130,7 +131,7 @@ export function createSimulator({ startT = null, seed = 7, startLat = 12.9716, s
     const dN = st.v * dt * Math.cos(st.heading * D2R), dE = st.v * dt * Math.sin(st.heading * D2R);
     st.lat += dN / 111320;
     st.lon += dE / (111320 * Math.cos(st.lat * D2R));
-    st.alt += Math.sin(t / 60000) * st.v * dt * 0.03;
+    st.alt += Math.sin((t - t0) / 60000) * st.v * dt * 0.03;
 
     // --- road impacts
     const WHEELBASE = 1.45; // m: the rear wheel hits the same spot L/v later
@@ -199,10 +200,10 @@ export function createSimulator({ startT = null, seed = 7, startLat = 12.9716, s
       zImp += e < 0.09 ? -0.9 * G * d.k * Math.sin(Math.PI * e / 0.09) : 1.6 * G * d.k * Math.exp(-(e - 0.09) / 0.12) * Math.sin(2 * Math.PI * 7 * (e - 0.09) + Math.PI / 2) * (e < 0.16 ? 1 : 0.8);
     }
     // a loose or undamped handlebar mount: the phone buzzes at its own resonance all the time
-    if (mountShake) zImp += mountShake * (0.8 * gauss() + 1.1 * Math.sin(2 * Math.PI * 17 * t / 1000 + rand() * 0.6));
+    if (mountShake) zImp += mountShake * (0.8 * gauss() + 1.1 * Math.sin(2 * Math.PI * 17 * (t - t0) / 1000 + rand() * 0.6));
     // --- IMU in bike frame -> phone frame
     const lean = st.lean;
-    const undul = Math.sin(t / 1000 * 2 * Math.PI * 1.4) * st.roughness * 0.8;
+    const undul = Math.sin((t - t0) / 1000 * 2 * Math.PI * 1.4) * st.roughness * 0.8;
     const zRoad = gauss() * st.roughness * 0.7 + undul + zImp;
     const fBike = [
       a + gauss() * 0.25,
