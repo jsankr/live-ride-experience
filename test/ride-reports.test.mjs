@@ -19,7 +19,7 @@ const ride = {
 
 test('road summary lists hazards in time order, judges the road and explains doubts', () => {
   const s = summarizeRoad(ride);
-  assert.deepEqual(s.counts, { potholes: 2, bumps: 1, rough: 0, hardBrakes: 1, hardAccels: 3, crashes: 0, falls: 0 });
+  assert.deepEqual(s.counts, { potholes: 2, bumps: 1, breakers: 1, smallBumps: 0, strips: 0, rough: 0, hardBrakes: 1, hardAccels: 3, crashes: 0, falls: 0 });
   assert.equal(s.potholes[0].severity, 'minor', 'sorted by time');
   assert.equal(s.road, 'Fair road, some damage', 'few hazards, but a rough surface');
   assert.ok(s.notes.some((n) => /mount/.test(n)), 'warns about the shaking mount');
