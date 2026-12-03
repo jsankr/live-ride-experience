@@ -444,3 +444,30 @@ test('field of view follows the lens, so distances from box sizes stay right on 
   assert.equal(fovFor('ultra-wide', 1920, 1080), 104); assert.equal(fovFor('ultra-wide', 1080, 1920), 72);
   assert.ok(ROAD_FOCUS.y >= 0.42 && ROAD_FOCUS.y <= 0.6, 'focus on the road just below the horizon');
 });
+
+// ---- detector log ("black box"): replaying a ride's log gives the same alerts as the ride ----
+import { watchLogEntry, replayWatchLog } from '../public/js/wrongside-watch.js';
+test('a ride\'s detector log replays to the same alerts and keeps the reasons for each track', () => {
+  const live = createWrongSideTracker({ fovDeg: FOV });
+  const reg = [[0, 0, W, H]], log = [], liveAlerts = [];
+  const own = 40, closing = (40 + 25) / 3.6;
+  for (let t = 0, d = 35; d > 4 && t < 30; t += 0.25, d = 35 - closing * t) {
+    // a wrong-side scooter, a same-direction car we slowly gain on, and a low-score false box
+    const preds = [sized('motorcycle', d, -1.6, 0.62, 1.1), box('car', 20 - t, 2.5), { class: 'motorcycle', score: 0.27, bbox: [10, 10, 30, 30] }].map((p) => ({ ...p, tile: reg[0], rear: null, lit: null }));
+    liveAlerts.push(...live.update(t * 1000, preds, W, H, own, reg[0]));
+    log.push(watchLogEntry({ tMs: t * 1000, ownKmh: own, inferMs: 60, fovDeg: FOV, fw: W, fh: H, regions: reg, preds, tracks: live.tracks }));
+  }
+  const json = JSON.parse(JSON.stringify(log)); // exactly as it is stored with the ride
+  const { alerts, tracks } = replayWatchLog(json);
+  assert.equal(liveAlerts.length, 1);
+  assert.equal(alerts.length, liveAlerts.length);
+  assert.equal(alerts[0].vehicleClass, liveAlerts[0].vehicleClass);
+  assert.ok(Math.abs(alerts[0].distanceM - liveAlerts[0].distanceM) < 0.5);
+  // the low-score box is in the log (what the detector saw) even though the tracker dropped it
+  assert.ok(json.some((e) => e.det.some((d) => d[1] < 0.3)));
+  // every track's reasons are kept
+  const reasons = [...tracks.values()].map((l) => l.at(-1).reason);
+  assert.ok(reasons.includes('flagged'), reasons.join());
+  assert.ok(reasons.some((r) => r && r !== 'flagged'), 'the car we gain on keeps its reason for not being flagged');
+  assert.ok(JSON.stringify(json).length / json.length < 600, 'compact: under 600 bytes a check');
+});
