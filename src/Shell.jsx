@@ -156,7 +156,8 @@ export function Shell() {
                 <span className="hud-pill" id="hudWatch">Watching left</span>
                 <span className="hud-pill" id="hudGps">GPS —</span>
                 <span className="hud-clock" id="hudClock">--:--:--</span>
-                <button type="button" className="hud-pill hud-layout-btn" id="hudLayoutBtn" aria-label="HUD layout: tap for the next">Full</button>
+                <button type="button" className="hud-pill hud-layout-btn" id="hudLayoutBtn" aria-haspopup="menu" aria-expanded="false" aria-label="HUD layout: choose what shows over the camera">Full</button>
+                <div className="hud-layout-menu" id="hudLayoutMenu" role="menu" hidden></div>
               </div>
               <div className="hud-mid">
                 <div className="hud-speed"><b id="hudSpeed">—</b><small id="hudUnit">km/h</small></div>
