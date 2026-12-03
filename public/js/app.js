@@ -6,7 +6,7 @@ import { startAutoWatch } from './wrongside-watch.js';
 import { createYouTubePlayer, parseYouTubeLink, youTubeLinkIn } from './ytplayer.js';
 import { summarizeRoad, summarizeWrongSide, roadReportHtml, wrongSideReportHtml, blobToDataUrl, stampedSnapshot } from './ride-reports.js';
 import { createHudTrace, drawHudGraphs } from './hud-graphs.js';
-import { applyHudLayout, nextHudLayout, HUD_LAYOUT_NAMES } from './hud-layout.js';
+import { applyHudLayout, HUD_LAYOUTS, HUD_LAYOUT_NAMES, HUD_LAYOUT_HINTS } from './hud-layout.js';
 import { parseFuelExport, fuelStats, rideFuel, loadFuel, saveFuel } from './fuel.js';
 import { rideDetail, detailReportHtml, detailReportJpeg, recordedRouteSegments, routeEmptyMessage, fmtDur as fmtSpan } from './ride-detail.js';
 import { parseCommand, startVoice, voiceSupported, listenOnce, placeFromSpeech } from './voice.js';
@@ -1135,12 +1135,31 @@ function hudGraphs(on) {
 function setHudLayout(l) {
   const parts = applyHudLayout($('hud'), l);
   settings.hudLayout = $('hud')?.dataset.hudLayout ?? 'full';
-  const btn = $('hudLayoutBtn'); if (btn) { btn.textContent = HUD_LAYOUT_NAMES[settings.hudLayout]; btn.title = 'HUD layout: tap for the next'; }
+  // reads as a control, not a status label: layout icon, "HUD", the current layout and a caret
+  const btn = $('hudLayoutBtn'); if (btn) { btn.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M1 2h6v5H1zm8 0h6v3H9zM9 7h6v7H9zM1 9h6v5H1z"/></svg>HUD: ${{ full: 'Full', simple: 'Simple', minimal: 'Minimal', map: 'Map' }[settings.hudLayout]} <span aria-hidden="true">▾</span>`; btn.title = 'HUD layout: choose what shows over the camera'; }
   if ($('hudLayoutSet')) $('hudLayoutSet').value = settings.hudLayout;
   hudGraphs(immersive && parts.graphs);
   return parts;
 }
-$('hudLayoutBtn')?.addEventListener('click', (e) => { e.stopPropagation(); setHudLayout(nextHudLayout(settings.hudLayout)); saveSettings(); toast(`HUD: ${HUD_LAYOUT_NAMES[settings.hudLayout]}`, 1500); });
+// tap the pill: all four layouts in a menu (each with what it shows), pick one
+function hudLayoutMenu(open) {
+  const m = $('hudLayoutMenu'), btn = $('hudLayoutBtn'); if (!m || !btn) return;
+  open ??= m.hidden;
+  m.hidden = !open; btn.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  m.innerHTML = HUD_LAYOUTS.map((l) => `<button type="button" role="menuitemradio" aria-checked="${l === settings.hudLayout}" data-layout="${l}"><b>${HUD_LAYOUT_NAMES[l]}</b><small>${HUD_LAYOUT_HINTS[l]}</small></button>`).join('');
+  const r = btn.getBoundingClientRect();
+  m.style.top = `${Math.round(r.bottom + 6)}px`; m.style.left = `${Math.max(8, Math.min(Math.round(r.left), innerWidth - m.offsetWidth - 8))}px`;
+  m.querySelector('[aria-checked=true]')?.focus();
+}
+$('hudLayoutBtn')?.addEventListener('click', (e) => { e.stopPropagation(); hudLayoutMenu(); });
+$('hudLayoutMenu')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const b = e.target.closest('[data-layout]'); if (!b) return;
+  setHudLayout(b.dataset.layout); saveSettings(); hudLayoutMenu(false); toast(`HUD: ${HUD_LAYOUT_NAMES[settings.hudLayout]}`, 1500);
+});
+document.addEventListener('click', () => $('hudLayoutMenu') && !$('hudLayoutMenu').hidden && hudLayoutMenu(false));
+document.addEventListener('keydown', (e) => e.key === 'Escape' && $('hudLayoutMenu') && !$('hudLayoutMenu').hidden && hudLayoutMenu(false));
 // (applied here, after the graphs' state above exists: calling it with the Setup bindings, ~550
 // lines earlier, threw on load and stopped the whole app)
 setHudLayout(settings.hudLayout);
