@@ -3,6 +3,7 @@ import { airCategory, airCell } from './air-quality.js';
 import { setupEvidenceLocation } from './evidence-location.js';
 import { analyzeEvidence, loadDetector, readPlateCrop } from './evidence-analysis.js';
 import { startAutoWatch } from './wrongside-watch.js';
+import { createCameraMotion } from './camera-motion.js';
 import { createYouTubePlayer, parseYouTubeLink, youTubeLinkIn } from './ytplayer.js';
 import { summarizeRoad, summarizeWrongSide, roadReportHtml, wrongSideReportHtml, blobToDataUrl, stampedSnapshot } from './ride-reports.js';
 import { createHudTrace, drawHudGraphs } from './hud-graphs.js';
@@ -222,8 +223,9 @@ function onEvent(ev) {
 // ---------------- sensor plumbing ----------------
 let rawImu = null; // optional raw log: [dt ms, ax, ay, az, gx, gy, gz] (2 decimals)
 const r2 = (x) => (x == null ? null : Math.round(x * 100) / 100);
+const cameraMotion = createCameraMotion(); // the camera's sway and nod, for the wrong-side watcher
 const feedImu = (t, a, g) => {
-  lastSeen.imu = Date.now(); analyzer.pushImu(t, a, g);
+  lastSeen.imu = Date.now(); analyzer.pushImu(t, a, g); cameraMotion.pushImu(t, a, g);
   if (graphsOn) hudTrace.noteVert(analyzer.vertMs2);
   if (rawImu && recording) rawImu.push([t - rawImu.t0, r2(a.x), r2(a.y), r2(a.z), r2(g?.x), r2(g?.y), r2(g?.z)]);
 };
@@ -1476,6 +1478,7 @@ function startAuto() {
     },
     focusOn: (nx, ny) => camera.focusAt(nx, ny),
     getFovDeg: (vw, vh) => camera.fovDeg(vw, vh),
+    getMotion: () => cameraMotion.angles(),
     // the moment a wrong-side vehicle is recognised (photos follow ~1-2 s later, when it is closest)
     onDetect: () => navigator.vibrate?.(60),
     onAlert: (d) => {
