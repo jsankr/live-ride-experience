@@ -14,6 +14,8 @@ export const LABELS = { motorcycle: 'Two-wheeler', car: 'Car', bus: 'Bus', truck
 const GROUP = { car: '4w', bus: '4w', truck: '4w', motorcycle: '2w', bicycle: '2w' };
 // Tracking also requires several usable observations of the vehicle itself.
 export const MIN_SCORE = { car: 0.45, bus: 0.45, truck: 0.45, motorcycle: 0.3, bicycle: 0.3, person: 0.4 };
+// what the live watcher asks the detector for: the weaker boxes can only continue a track
+export const DETECT_MIN_SCORE = 0.12;
 const WHEELS = new Set(['motorcycle', 'bicycle']);
 export const WHEEL_CATEGORY = { motorcycle: 'Two-wheeler', bicycle: 'Two-wheeler', car: 'Four-wheeler', bus: 'Heavy vehicle', truck: 'Four-wheeler or heavier' };
 
@@ -168,6 +170,14 @@ export function createWrongSideTracker(options = {}) {
     // speed also keeps its place, but its size changes as soon as we speed up or slow down.
     fixedMinS: 6, fixedMoveFrac: 0.02, fixedSizeRatio: 1.06, fixedSpeedChangeKmh: 10, fixedMaskS: 600,
     minScore: MIN_SCORE,
+    lowScore: 0.12,        // boxes from here up to minScore may continue a track (never start one)
+    lowScoreMaxMiss: 0.6,  // ...if they land this close to where the track was heading
+    lowScoreMaxGapS: 1.0,
+    minStrongSightings: 2, // of the sightings a decision uses, at least this many must be confident
+    motionCompensation: true,
+    motionSigns: null,     // { yaw: ±1, pitch: ±1 } when known; otherwise learned from the picture
+    motionHighPassS: 2,
+    motionLearnChecks: 15, motionLearnVar: 8, motionLearnCorr: 0.45,
     ...options,
   };
   const tracks = new Map();
@@ -204,6 +214,42 @@ export function createWrongSideTracker(options = {}) {
     nearMisses.push({ ...dcs, minD: +minD.toFixed(1) });
     if (nearMisses.length > 40) nearMisses.shift();
   };
+  // Which way the gyro turns the picture: between two checks every vehicle in the picture
+  // shifts by the camera's own turn (plus its own, smaller and steadier, motion). The median
+  // shift of the matched vehicles is compared with the gyro's change over the same time; once
+  // they agree (or clearly disagree, which fixes the sign the other way), the gyro is used.
+  const newCal = () => ({ sxy: 0, sxx: 0, syy: 0, mx: 0, my: 0, n: 0, sign: 0 });
+  const cal = { yaw: newCal(), pitch: newCal() };
+  let lastCheckT = null;
+  const slow = { yaw: null, pitch: null };
+  const median = (a) => { const b = [...a].sort((p, q) => p - q); return b[b.length >> 1]; };
+  function learnSigns(dets, matchOf, t, frameW, frameH, fpx, raw) {
+    const prevT = lastCheckT; lastCheckT = t;
+    if (prevT == null || t - prevT > 0.6) return;
+    const shifts = { yaw: [], pitch: [] }, gyro = { yaw: null, pitch: null };
+    const ang = (v, c) => (Math.atan((v - c) / fpx) * 180) / Math.PI;
+    for (const [di, id] of matchOf) {
+      const tr = tracks.get(id);
+      if (!tr || tr.last.t !== prevT) continue;
+      const [ox, oy, ow, oh] = tr.last.box, [nx, ny, nw, nh] = dets[di].bbox;
+      shifts.yaw.push(ang(nx + nw / 2, frameW / 2) - ang(ox + ow / 2, frameW / 2));
+      shifts.pitch.push(ang(ny + nh, frameH / 2) - ang(oy + oh, frameH / 2));
+      for (const k of ['yaw', 'pitch']) if (raw[k] != null && tr.last[k] != null) gyro[k] = raw[k] - tr.last[k];
+    }
+    for (const k of ['yaw', 'pitch']) {
+      if (!shifts[k].length || gyro[k] == null) continue;
+      // the scene moves against a right turn and with an upward tilt
+      const x = gyro[k], y = k === 'yaw' ? -median(shifts[k]) : median(shifts[k]), c = cal[k];
+      const keep = 0.99; // slowly forget: a remounted phone can change the sign
+      c.n = c.n * keep + 1; c.mx = c.mx * keep + x; c.my = c.my * keep + y;
+      c.sxx = c.sxx * keep + x * x; c.syy = c.syy * keep + y * y; c.sxy = c.sxy * keep + x * y;
+      const vx = c.sxx - (c.mx * c.mx) / c.n, vy = c.syy - (c.my * c.my) / c.n, cxy = c.sxy - (c.mx * c.my) / c.n;
+      const corr = vx > 0 && vy > 0 ? cxy / Math.sqrt(vx * vy) : 0;
+      // once learned it stays, unless the evidence turns clearly the other way
+      if (c.n >= cfg.motionLearnChecks && vx >= cfg.motionLearnVar && Math.abs(corr) >= cfg.motionLearnCorr) c.sign = Math.sign(corr);
+      c.corr = corr;
+    }
+  }
   let nextId = 1;
   const tanHalf = () => Math.tan((cfg.fovDeg * Math.PI) / 360);
   const scoreOk = (d) => d.score >= (typeof cfg.minScore === 'number' ? cfg.minScore : (cfg.minScore[d.class] ?? 0.45));
@@ -224,7 +270,13 @@ export function createWrongSideTracker(options = {}) {
 
   // region: [x, y, w, h] of the analysed crop in frame coordinates. A box touching its
   // edge is cut off, so its size (and the distance from it) is wrong.
-  function update(tMs, detections, frameW, frameH, ownSpeedKmh = null, region = [0, 0, frameW, frameH]) {
+  // motion: { yawDeg, pitchDeg } the gyro integrated about the vertical and about the camera's
+  // sideways axis (degrees, any zero, either sign: phones and browsers disagree, so the tracker
+  // learns each sign from how the whole picture moves). The handlebar sways, steers and nods
+  // over the road, and everything in the picture moves with it: a 1.5° sway carries a rider
+  // 20 m away by most of its width, and a 1° nod moves its tyres by half their height above
+  // the horizon, which is the road-contact distance itself.
+  function update(tMs, detections, frameW, frameH, ownSpeedKmh = null, region = [0, 0, frameW, frameH], motion = {}) {
     const edge = 0.015 * frameW;
     // a detection may carry the tile it was found in (several crops per check): its own edges
     const clippedBox = ([x, y, w, h], rg = region) => x <= rg[0] + edge || x + w >= rg[0] + rg[2] - edge
@@ -236,54 +288,104 @@ export function createWrongSideTracker(options = {}) {
     while (ownSpeeds.length && t - ownSpeeds[0][0] > 60) ownSpeeds.shift();
     for (let i = masks.length - 1; i >= 0; i--) if (t > masks[i].until) masks.splice(i, 1);
     const masked = (b) => masks.some((m) => overlap(m.box, b) > 0.6);
-    const vehicles = dedupeTiles(mergeRiders(detections.filter((d) => (GROUP[d.class] || d.class === 'person') && scoreOk(d) && !masked(d.bbox))), clippedBox);
+    // A phone gyro's bias integrates to a degree or more over a track's few seconds, as much as
+    // the nod itself, and the mount's mean angle never changes: keep only the quick part
+    // (the angle less its own running mean over a couple of seconds).
+    const raw = { yaw: null, pitch: null };
+    for (const k of ['yaw', 'pitch']) {
+      const v = motion?.[k + 'Deg'];
+      if (!cfg.motionCompensation || !Number.isFinite(v)) { slow[k] = null; continue; }
+      const dt = slow[k] ? t - slow[k].t : 0;
+      if (!slow[k] || dt <= 0 || dt > 2) slow[k] = { t, v };
+      else slow[k] = { t, v: slow[k].v + (v - slow[k].v) * Math.min(1, dt / cfg.motionHighPassS) };
+      raw[k] = v - slow[k].v;
+    }
+    const fpx = frameW / (2 * tanHalf());
+    // how far the camera turned (radians, + = right / up) since an earlier sighting, once the sign is known
+    const turned = (axis, o) => {
+      const sg = cfg.motionSigns?.[axis] ?? cal[axis].sign;
+      if (!sg || raw[axis] == null || o[axis] == null) return 0;
+      const a = (sg * (raw[axis] - o[axis]) * Math.PI) / 180;
+      return Math.abs(a) > 0.35 ? 0 : a;
+    };
+    // where an earlier sighting's box would be in this picture, after the camera turned since:
+    // turning right moves the scene left, tilting up moves it down
+    const nowX = (x, o) => { const a = turned('yaw', o); return a ? frameW / 2 + fpx * Math.tan(Math.atan((x - frameW / 2) / fpx) - a) : x; };
+    const nowY = (y, o) => { const a = turned('pitch', o); return a ? frameH / 2 + fpx * Math.tan(Math.atan((y - frameH / 2) / fpx) + a) : y; };
+    const nowBox = (o) => {
+      const [x, y, w, h] = o.box, cx = nowX(x + w / 2, o), by = nowY(y + h, o);
+      return [cx - w / 2, by - h, w, h];
+    };
+    const usable = (d) => (GROUP[d.class] || d.class === 'person') && !masked(d.bbox);
+    const vehicles = dedupeTiles(mergeRiders(detections.filter((d) => usable(d) && scoreOk(d))), clippedBox);
+    // ByteTrack (Zhang et al. 2022): a vehicle in a crowd, half hidden or blurred, scores low
+    // for a check or two. Dropping those boxes cut its track in pieces that never reached 4
+    // sightings (3 Dec: 1951 vehicles, the close ones all seen 1-3 times). Low-score boxes may
+    // only continue a track that is already there, never start one.
+    const weak = cfg.lowScore != null
+      ? dedupeTiles(detections.filter((d) => GROUP[d.class] && usable(d) && !scoreOk(d) && d.score >= cfg.lowScore), clippedBox) : [];
     // Associate detections with tracks. Box overlap alone failed for exactly the vehicles we
     // want: a small rider coming at us on the left slides sideways by more than its own width
     // between checks, so every sighting started a new track and none reached 3 sightings.
-    // Instead: predict where the box centre should be (constant image velocity), accept
-    // anything within about one box size of that, and require a size change a real vehicle
-    // could make in the time. Same group only (car↔truck and person↔motorcycle flips are
-    // common). Pairs are matched cheapest first, so a nearer, better match wins.
+    // Instead: predict where the box centre should be (constant image velocity, with the
+    // camera's own turn taken out), accept anything within about one box size of that, and
+    // require a size change a real vehicle could make in the time. Same group only (car↔truck
+    // and person↔motorcycle flips are common). Pairs are matched cheapest first.
     const centre = (b) => [b[0] + b[2] / 2, b[1] + b[3] / 2];
-    const pairs = [];
-    vehicles.forEach((det, di) => {
-      const group = GROUP[det.class];
-      const [nx, ny] = centre(det.bbox);
-      for (const tr of tracks.values()) {
-        if (tr.group !== group) continue;
-        const dt = Math.max(0.05, t - tr.last.t);
-        const [lx, ly] = centre(tr.last.box);
-        let px = lx, py = ly;
-        const prev = tr.obs[tr.obs.length - 2];
-        if (prev && tr.last.t > prev.t) { const [qx, qy] = centre(prev.box), k = Math.min(2, dt / (tr.last.t - prev.t)); px += (lx - qx) * k; py += (ly - qy) * k; }
-        const size = Math.max(tr.last.box[2], tr.last.box[3], det.bbox[2], det.bbox[3]);
-        const miss = Math.hypot(nx - px, ny - py) / size;
-        if (miss > 0.9 && overlap(tr.last.box, det.bbox) <= 0.5) continue;
-        const cls = group === '4w' ? trackClass(tr) : null;
-        const dOld = distanceOf(tr.last.box, cls ?? tr.last.cls, group, frameW), dNew = distanceOf(det.bbox, cls ?? det.class, group, frameW);
-        const implied = (dOld - dNew) / dt; // m/s toward us
-        if (implied > 75 || implied < -25) continue; // a different vehicle at the same spot
-        pairs.push({ di, id: tr.id, cost: miss });
+    const associate = (dets, candidates, maxMiss) => {
+      const pairs = [];
+      dets.forEach((det, di) => {
+        const group = GROUP[det.class];
+        const [nx, ny] = centre(det.bbox);
+        for (const tr of candidates) {
+          if (tr.group !== group) continue;
+          const dt = Math.max(0.05, t - tr.last.t);
+          const lastNow = nowBox(tr.last);
+          const [lx, ly] = centre(lastNow);
+          let px = lx, py = ly;
+          const prev = tr.obs[tr.obs.length - 2];
+          if (prev && tr.last.t > prev.t) {
+            const [qx, qy] = centre(nowBox(prev));
+            const k = Math.min(2, dt / (tr.last.t - prev.t)); px += (lx - qx) * k; py += (ly - qy) * k;
+          }
+          const size = Math.max(tr.last.box[2], tr.last.box[3], det.bbox[2], det.bbox[3]);
+          const miss = Math.hypot(nx - px, ny - py) / size;
+          if (miss > maxMiss && overlap(lastNow, det.bbox) <= 0.5) continue;
+          const cls = group === '4w' ? trackClass(tr) : null;
+          const dOld = distanceOf(tr.last.box, cls ?? tr.last.cls, group, frameW), dNew = distanceOf(det.bbox, cls ?? det.class, group, frameW);
+          const implied = (dOld - dNew) / dt; // m/s toward us
+          if (implied > 75 || implied < -25) continue; // a different vehicle at the same spot
+          pairs.push({ di, id: tr.id, cost: miss });
+        }
+      });
+      pairs.sort((a, b) => a.cost - b.cost);
+      const takenDet = new Set(), takenTrack = new Set(), matchOf = new Map();
+      for (const pr of pairs) {
+        if (takenDet.has(pr.di) || takenTrack.has(pr.id)) continue;
+        takenDet.add(pr.di); takenTrack.add(pr.id); matchOf.set(pr.di, pr.id);
       }
-    });
-    pairs.sort((a, b) => a.cost - b.cost);
-    const takenDet = new Set(), takenTrack = new Set(), matchOf = new Map();
-    for (const pr of pairs) {
-      if (takenDet.has(pr.di) || takenTrack.has(pr.id)) continue;
-      takenDet.add(pr.di); takenTrack.add(pr.id); matchOf.set(pr.di, pr.id);
-    }
+      return matchOf;
+    };
+    const observe = (det, low) => ({ t, box: det.bbox, cls: det.class, score: det.score, clipped: det.clipped ?? clippedBox(det.bbox, det.tile), rear: det.rear ?? null, rider: !!det.withRider, lit: det.lit ?? null, yaw: raw.yaw, pitch: raw.pitch, ...(low ? { low: true } : {}) });
+    const extend = (tr, obs) => { tr.obs.push(obs); if (tr.obs.length > 12) tr.obs.shift(); tr.last = obs; };
+    const matchOf = associate(vehicles, [...tracks.values()], 0.9);
+    const matched = new Set(matchOf.values());
+    learnSigns(vehicles, matchOf, t, frameW, frameH, fpx, raw);
     vehicles.forEach((det, di) => {
-      const obs = { t, box: det.bbox, cls: det.class, score: det.score, clipped: det.clipped ?? clippedBox(det.bbox, det.tile), rear: det.rear ?? null, rider: !!det.withRider, lit: det.lit ?? null };
+      const obs = observe(det, false);
       const id = matchOf.get(di);
-      if (id != null) {
-        const tr = tracks.get(id);
-        tr.obs.push(obs); if (tr.obs.length > 12) tr.obs.shift();
-        tr.last = obs;
-      } else {
+      if (id != null) extend(tracks.get(id), obs);
+      else {
         const nid = nextId++;
         tracks.set(nid, { id: nid, group: GROUP[det.class], obs: [obs], last: obs, fired: false });
       }
     });
+    // second stage: the tracks nothing matched, recently seen, a tighter gate
+    if (weak.length) {
+      const open = [...tracks.values()].filter((tr) => !matched.has(tr.id) && tr.last.t < t && t - tr.last.t <= cfg.lowScoreMaxGapS);
+      const weakOf = associate(weak, open, cfg.lowScoreMaxMiss);
+      weak.forEach((det, di) => { const id = weakOf.get(di); if (id != null) extend(tracks.get(id), observe(det, true)); });
+    }
     frameHNow = frameH;
     for (const [id, tr] of tracks) if (t - tr.last.t > 1.5) { noteEnded(tr); tracks.delete(id); }
     // our own vehicle / mount: kept still in the picture while our speed changed
@@ -322,8 +424,9 @@ export function createWrongSideTracker(options = {}) {
       const previousPasses = tr.passes || 0;
       tr.passes = 0;
       const cls = tr.cls;
-      const good = tr.obs.filter((o) => !o.clipped && o.cls === cls).map((o) => ({ ...o, d: distanceOf(o.box, cls, tr.group, frameW) }));
-      if (good.length < cfg.minSightings) { tr.decision = { t, cls, sightings: good.length, reason: 'too few sightings' }; continue; }
+      // every sighting as it would sit in this picture: the camera's sway and nod taken out
+      const good = tr.obs.filter((o) => !o.clipped && o.cls === cls).map((o) => ({ ...o, box: nowBox(o), d: distanceOf(o.box, cls, tr.group, frameW) }));
+      if (good.length < cfg.minSightings || good.filter((o) => !o.low).length < cfg.minStrongSightings) { tr.decision = { t, cls, sightings: good.length, reason: 'too few sightings' }; continue; }
       const span = good[good.length - 1].t - good[0].t;
       if (span < cfg.minSpanS) { tr.decision = { t, cls, sightings: good.length, reason: 'seen too briefly' }; continue; }
       const { slope, r2, se } = fit(good, cfg.boxNoiseFrac);
@@ -402,7 +505,7 @@ export function createWrongSideTracker(options = {}) {
     return alerts;
   }
 
-  return { update, get tracks() { return [...tracks.values()]; }, get masks() { return masks.map((m) => ({ ...m })); }, config: cfg, get camHeightM() { return camHeight; },
+  return { update, get motion() { return { yaw: cal.yaw.sign, pitch: cal.pitch.sign, yawCorr: cal.yaw.corr ?? 0, pitchCorr: cal.pitch.corr ?? 0 }; }, get tracks() { return [...tracks.values()]; }, get masks() { return masks.map((m) => ({ ...m })); }, config: cfg, get camHeightM() { return camHeight; },
     get horizonFrac() { return horizonFrac; }, get nearMisses() { return nearMisses; } };
 }
 
@@ -486,11 +589,13 @@ export function createSubjectFollower({ followS = 2.5, keepShots = 6 } = {}) {
 // so a ride can be replayed later against the same tracker (scripts/replay-watch.mjs) and lined
 // up with the dashcam video by time. About 200-400 bytes a check: a 45-minute ride is ~2-4 MB.
 export const WATCH_LOG_MAX = 20000;
-export function watchLogEntry({ tMs, ownKmh, inferMs, fovDeg, fw, fh, regions, preds, tracks }) {
+export function watchLogEntry({ tMs, ownKmh, inferMs, fovDeg, fw, fh, regions, preds, tracks, motion = {} }) {
   const r = (v) => Math.round(v * 10) / 10;
   return {
     t: Math.round(tMs), v: ownKmh == null ? null : r(ownKmh), ms: Math.round(inferMs), fov: Math.round(fovDeg), fw: Math.round(fw), fh: Math.round(fh),
     reg: regions.map((g) => g.map(Math.round)),
+    // gyro angles (deg) about the vertical and across the picture, for the replay
+    ...(Number.isFinite(motion.yawDeg) ? { yaw: Math.round(motion.yawDeg * 100) / 100, pit: Math.round(motion.pitchDeg * 100) / 100 } : {}),
     // [class, score, x, y, w, h, tile index, rear lamps (1/0/null), headlamp (1/0/null), with rider]
     det: preds.map((p) => [p.class, Math.round(p.score * 100) / 100, ...p.bbox.map(r), Math.max(0, regions.findIndex((g) => p.tile && Math.round(g[0]) === Math.round(p.tile[0]) && Math.round(g[1]) === Math.round(p.tile[1]))),
       p.rear == null ? null : +p.rear, p.lit == null ? null : +p.lit, p.withRider ? 1 : 0]),
@@ -501,7 +606,7 @@ export function watchLogEntry({ tMs, ownKmh, inferMs, fovDeg, fw, fh, regions, p
   };
 }
 
-export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, keep = 'left', onAlert, onDetect, onStatus, focusOn, getFovDeg = null, isPaused = () => false, isDiscreet = () => false }) {
+export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, keep = 'left', onAlert, onDetect, onStatus, focusOn, getFovDeg = null, getMotion = null, isPaused = () => false, isDiscreet = () => false }) {
   let stopped = false, frames = 0, lastStatus = 0, lastFocus = 0;
   const tracker = createWrongSideTracker({ keep });
   const follower = createSubjectFollower();
@@ -570,7 +675,8 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
         return { c, kt, rx, ry, rw, rh };
       });
       for (const { c, kt, rx, ry, rw, rh } of tiles) {
-        const raw = await detector.detect(c, 20, 0.25);
+        // down to 0.12: boxes below a class's own threshold only continue tracks (ByteTrack)
+        const raw = await detector.detect(c, 30, DETECT_MIN_SCORE);
         if (stopped) return;
         const tile = [rx * k, ry * k, rw * k, rh * k];
         // back to full-frame coordinates (at scale k) so distance and lateral offset stay correct
@@ -596,9 +702,11 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
       // portrait streams see a narrower horizontal angle than landscape ones
       tracker.config.fovDeg = getFovDeg?.(vw, vh) ?? (vw >= vh ? 64 : 48); // the ultra-wide lens sees ~104° / 72°
       if (stopped) return;
-      const alerts = tracker.update(tNow * 1000, preds, fw, fh, own, [main[0] * k, main[1] * k, main[2] * k, main[3] * k]);
+      let motion = {};
+      try { motion = getMotion?.() ?? {}; } catch { /* no gyro */ }
+      const alerts = tracker.update(tNow * 1000, preds, fw, fh, own, [main[0] * k, main[1] * k, main[2] * k, main[3] * k], motion);
       try {
-        log.push(watchLogEntry({ tMs: tNow * 1000, ownKmh: own, inferMs: lastInferMs, fovDeg: tracker.config.fovDeg, fw, fh, regions: regions.map(([x, y, w, h]) => [x * k, y * k, w * k, h * k]), preds, tracks: tracker.tracks }));
+        log.push(watchLogEntry({ tMs: tNow * 1000, ownKmh: own, inferMs: lastInferMs, fovDeg: tracker.config.fovDeg, fw, fh, regions: regions.map(([x, y, w, h]) => [x * k, y * k, w * k, h * k]), preds, tracks: tracker.tracks, motion }));
         if (log.length > WATCH_LOG_MAX) log.splice(0, log.length - WATCH_LOG_MAX);
       } catch { /* the log never stops the watcher */ }
       for (const tr of tracker.tracks) if (!stats.lastIds.has(tr.id) && tr.obs.length >= 2) { stats.lastIds.add(tr.id); stats.vehiclesSeen++; }
@@ -688,7 +796,7 @@ export function replayWatchLog(log, { keep = 'left', ...options } = {}) {
       class: cls, score, bbox: [x, y, w, h], tile: e.reg[ti] ?? e.reg[0],
       rear: rear == null ? null : !!rear, lit: lit == null ? null : !!lit,
     }));
-    for (const a of tracker.update(e.t, preds, e.fw, e.fh, e.v, e.reg[0])) alerts.push({ ...a, t: e.t });
+    for (const a of tracker.update(e.t, preds, e.fw, e.fh, e.v, e.reg[0], e.yaw == null ? {} : { yawDeg: e.yaw, pitchDeg: e.pit })) alerts.push({ ...a, t: e.t });
     for (const tr of tracker.tracks) {
       if (!tr.decision || tr.decision.t * 1000 < e.t - 1) continue;
       const list = byTrack.get(tr.id) ?? []; byTrack.set(tr.id, list);
