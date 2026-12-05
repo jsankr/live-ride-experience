@@ -3,7 +3,7 @@
 // picture slides sideways, the detector's score flickers around its threshold, nearer vehicles
 // hide farther ones, and the scene is full of traffic going our way and in the other lane.
 // A wrong-side rider may come at us through all that.
-import { createWrongSideTracker, watchRegion, farRegion, REAL_WIDTH_M, REAL_HEIGHT_M } from '../public/js/wrongside-watch.js';
+import { createWrongSideTracker, watchRegion, farRegion, watchLogEntry, REAL_WIDTH_M, REAL_HEIGHT_M } from '../public/js/wrongside-watch.js';
 import { rng } from './wrongside-field.mjs';
 
 const VW = 2160, VH = 3840, FOV = 48, CAM_H = 1.1;
@@ -16,7 +16,7 @@ export const NEW = { detThreshold: 0.12, trackerOpts: {}, gyro: true };
 
 // wrongSide: null for a scene without one; sway: handlebar sway amplitude (deg)
 export function crowdRun({ seed = 1, own = 30, wrongSide = { cls: 'motorcycle', other: 20, lateral: -1.4 }, traffic = 8, sway = 1.5, pitch = 0,
-  checksPerS = 4.2, detThreshold, trackerOpts = {}, gyro = true, gyroNoise = 0.6, gyroBias = 0.4, duration = 14, warmup = 0, flip = false, trace = null }) {
+  checksPerS = 4.2, detThreshold, trackerOpts = {}, gyro = true, gyroNoise = 0.6, gyroBias = 0.4, duration = 14, warmup = 0, flip = false, trace = null, log = null }) {
   // warmup: seconds of the same traffic before the wrong-side vehicle shows up (the tracker
   // runs the whole ride and has learned the gyro's signs by then)
   const r = rng(seed);
@@ -100,7 +100,10 @@ export function crowdRun({ seed = 1, own = 30, wrongSide = { cls: 'motorcycle', 
       }
     });
     const ownSeen = Math.max(0, own + g() * 1.5);
-    for (const a of tr.update(t * 1000, dets, VW, VH, ownSeen, undefined, gyro ? { yawDeg: flip ? -gyroYaw : gyroYaw, pitchDeg: flip ? gyroPitch * -1 : gyroPitch } : {})) {
+    const motion = gyro ? { yawDeg: flip ? -gyroYaw : gyroYaw, pitchDeg: flip ? gyroPitch * -1 : gyroPitch } : {};
+    // the detector log as the app writes it (for replays in the web and phone trackers)
+    if (log) log.push(watchLogEntry({ tMs: (t + 1e6) * 1000, ownKmh: ownSeen, inferMs: 80, fovDeg: FOV, fw: VW, fh: VH, regions, preds: dets.map((d) => ({ ...d, bbox: [...d.bbox] })), tracks: [], motion }));
+    for (const a of tr.update(t * 1000, dets, VW, VH, ownSeen, undefined, motion)) {
       // whose alert: the vehicle whose box it is
       const hit = dets.find((d) => d.truth && d.bbox.every((q, i) => Math.abs(q - a.box[i]) < 1e-6));
       alerts.push({ ...a, target: !!hit?.truth?.target, truth: hit?.truth ? { cls: hit.truth.cls, toward: Math.round(hit.truth.toward), lateral: +hit.truth.lateral.toFixed(1), d: +hit.truth.d.toFixed(1) } : null });
