@@ -77,12 +77,22 @@ export function srtToVtt(srt) {
 }
 
 // ---------- recorder ----------
+// Burning the stamp in means drawing every frame on a canvas. Above this many lines (the
+// shorter side) that copy competes with the wrong-side detector, so a burned-in recording is
+// made at 1080p at most; the 4K setting with the stamp off records the camera as it is.
+export const BURN_MAX_SHORT = 1080;
+export function burnSize(vw, vh, target, maxShort = BURN_MAX_SHORT) {
+  const k = Math.min(1, Math.min(target, maxShort) / Math.min(vw, vh));
+  return [Math.round((vw * k) / 2) * 2, Math.round((vh * k) / 2) * 2];
+}
+
 export class Dashcam {
-  // burnIn: draw the stamp onto every frame (a canvas redraw per frame on the page's main
-  // thread: at 4K that starved the wrong-side detector and the motion sensors on 27 Nov).
-  // Default: record the camera itself and write the stamp as subtitles.
-  constructor({ getOverlay, onSegment, onError, segmentMs = 60000, height = 720, fps = 20, bitsPerSecond = 2500000, burnIn = false }) {
-    Object.assign(this, { getOverlay, onSegment, onError, segmentMs, height, fps, bitsPerSecond, burnIn });
+  // burnIn: the telemetry panel drawn into the picture (default). The panel is rendered only
+  // when its text changes (telemetry-overlay.js); each frame copies the camera and the panel.
+  // getOverlay: the subtitle lines (always written as a same-named .srt as well).
+  // makeLayer(w, h): the panel layer for the recording size ({ update(), drawOn(ctx) }).
+  constructor({ getOverlay, getTelemetry = null, makeLayer = null, onSegment, onError, segmentMs = 60000, height = 720, fps = 24, bitsPerSecond = 2500000, burnIn = true }) {
+    Object.assign(this, { getOverlay, getTelemetry, makeLayer, onSegment, onError, segmentMs, height, fps, bitsPerSecond, burnIn });
     this.mime = pickMime((m) => window.MediaRecorder?.isTypeSupported(m));
     this.running = false;
   }
@@ -94,6 +104,7 @@ export class Dashcam {
     if (!this.supported) throw new Error('This browser cannot record video');
     this.video = video;
     const src = video.srcObject;
+    this.cueTimer = setInterval(() => { const lines = this.getOverlay?.() || []; if (lines.length && this.segStart) this.cues.push({ t: Date.now() - this.segStart, lines }); }, 1000);
     if (!this.burnIn && src?.getVideoTracks?.().length) {
       // the camera's own stream, encoded natively: no per-frame work for the page. A clone, so
       // stopping the dashcam never stops the camera (or the detector watching it).
@@ -102,39 +113,55 @@ export class Dashcam {
       const st = track.getSettings?.() || {};
       this.width = st.width || video.videoWidth; this.height = st.height || video.videoHeight;
       this.running = true;
-      this.cueTimer = setInterval(() => { const lines = this.getOverlay?.() || []; if (lines.length && this.segStart) this.cues.push({ t: Date.now() - this.segStart, lines }); }, 1000);
       this.nextSegment();
       return;
     }
-    // Draw the camera plus a date/time/speed/GPS stamp onto a canvas and record that,
-    // so every frame carries its own evidence of when and where.
-    // `height` is the target for the shorter side (720p, 1080p, 2160p = 4K); never upscale,
-    // so the file is honest about what the camera actually delivered.
+    // Camera frame + telemetry panel on a canvas, recorded: every frame carries its own
+    // evidence of when and where. Never upscaled, so the file is honest about the camera.
     const vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
-    const k = Math.min(1, this.height / Math.min(vw, vh));
-    const w = Math.round((vw * k) / 2) * 2, h = Math.round((vh * k) / 2) * 2;
+    const [w, h] = burnSize(vw, vh, this.height);
     this.canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
     this.width = w; this.height = h;
-    this.ctx = this.canvas.getContext('2d');
+    this.ctx = this.canvas.getContext('2d', { alpha: false });
+    this.layer = this.makeLayer?.(w, h) ?? null;
+    const refresh = () => { const td = this.getTelemetry?.(); if (td && this.layer) this.layer.update(td); };
+    refresh();
+    this.layerTimer = setInterval(refresh, 250); // the clock ticks each second; speed may change sooner
     this.stream = this.canvas.captureStream(this.fps);
     this.running = true;
-    const draw = () => {
+    const minGap = 1000 / this.fps - 2;
+    let lastDraw = 0;
+    const draw = (now = performance.now()) => {
       if (!this.running) return;
-      this.ctx.drawImage(video, 0, 0, w, h);
-      const lines = this.getOverlay?.() || [];
-      if (lines.length) {
-        const fs = Math.round(h / 28);
-        this.ctx.font = `600 ${fs}px system-ui, sans-serif`;
-        const lh = fs * 1.3, boxW = Math.max(...lines.map((l) => this.ctx.measureText(l).width)) + fs;
-        this.ctx.fillStyle = 'rgba(0,0,0,.55)';
-        this.ctx.fillRect(0, h - lh * lines.length - fs * 0.4, boxW, lh * lines.length + fs * 0.4);
-        this.ctx.fillStyle = '#fff';
-        lines.forEach((l, i) => this.ctx.fillText(l, fs / 2, h - lh * (lines.length - i - 1) - fs * 0.55));
+      if (now - lastDraw >= minGap) {
+        lastDraw = now;
+        this.ctx.drawImage(video, 0, 0, w, h);
+        if (this.layer) this.layer.drawOn(this.ctx);
+        else this.drawLines();
       }
-      this.drawTimer = setTimeout(draw, 1000 / this.fps);
+      schedule();
     };
+    // draw once per new camera frame where the browser says when one arrives (no wasted
+    // redraws of the same frame); otherwise on a timer at the recording rate
+    const schedule = video.requestVideoFrameCallback
+      ? () => { this.frameCb = video.requestVideoFrameCallback((now) => draw(now)); }
+      : () => { this.drawTimer = setTimeout(() => draw(), 1000 / this.fps); };
     draw();
     this.nextSegment();
+  }
+
+  // plain-text stamp, when no panel layer was given
+  drawLines() {
+    const lines = this.getOverlay?.() || [];
+    if (!lines.length) return;
+    const { ctx, width: w, height: h } = this;
+    const fs = Math.round(Math.min(w, h) / 28);
+    ctx.font = `600 ${fs}px system-ui, sans-serif`;
+    const lh = fs * 1.3, boxW = Math.max(...lines.map((l) => ctx.measureText(l).width)) + fs;
+    ctx.fillStyle = 'rgba(0,0,0,.55)';
+    ctx.fillRect(0, h - lh * lines.length - fs * 0.4, boxW, lh * lines.length + fs * 0.4);
+    ctx.fillStyle = '#fff';
+    lines.forEach((l, i) => ctx.fillText(l, fs / 2, h - lh * (lines.length - i - 1) - fs * 0.55));
   }
 
   nextSegment() {
@@ -142,11 +169,11 @@ export class Dashcam {
     const rec = new MediaRecorder(this.stream, { mimeType: this.mime, videoBitsPerSecond: this.bitsPerSecond });
     const chunks = [], start = Date.now();
     const cues = this.cues = []; this.segStart = start;
-    const first = this.getOverlay?.() || []; if (!this.burnIn && first.length) cues.push({ t: 0, lines: first });
+    const first = this.getOverlay?.() || []; if (first.length) cues.push({ t: 0, lines: first });
     rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
     rec.onstop = () => {
       const end = Date.now();
-      if (chunks.length) this.onSegment?.({ blob: new Blob(chunks, { type: this.mime.split(';')[0] }), start, end, mime: this.mime.split(';')[0], srt: this.burnIn || !cues.length ? null : toSrt(cues, end - start) });
+      if (chunks.length) this.onSegment?.({ blob: new Blob(chunks, { type: this.mime.split(';')[0] }), start, end, mime: this.mime.split(';')[0], srt: cues.length ? toSrt(cues, end - start) : null });
     };
     rec.onerror = (e) => this.onError?.(e.error || new Error('Recorder error'));
     rec.start(1000);
@@ -157,7 +184,8 @@ export class Dashcam {
 
   stop() {
     this.running = false;
-    clearTimeout(this.segTimer); clearTimeout(this.drawTimer); clearInterval(this.cueTimer);
+    clearTimeout(this.segTimer); clearTimeout(this.drawTimer); clearInterval(this.cueTimer); clearInterval(this.layerTimer);
+    if (this.frameCb != null) this.video?.cancelVideoFrameCallback?.(this.frameCb);
     if (this.rec?.state === 'recording') this.rec.stop();
     this.stream?.getTracks().forEach((t) => t.stop());
   }

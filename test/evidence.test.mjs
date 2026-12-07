@@ -46,3 +46,32 @@ test('plate-model reads need two agreeing reads that beat every other reading', 
   assert.equal(vote2([r('TN19BD9993', 90), r('TN19BD9993', 80)]).accepted, true);
   assert.equal(vote2([r('TN19BD9993', 90), r('TN19BD9993', 80), r('TN19D9993', 85), r('TN19D9993', 70)]).accepted, false, 'a tie is not accepted');
 });
+
+// ---- 7 Dec 2026: the plate shown was the neighbouring car's, and blurred ----
+import { plateBelongs, sharpnessOf, PLATE_SINGLE_FRAME_PX } from '../public/js/evidence-analysis.js';
+import { stretchContrast } from '../public/js/ai-models.js';
+test('a plate inside the target box but on a nearer overlapping car belongs to that car', () => {
+  const target = [240, 190, 510, 320];   // the flagged car, further away
+  const nearer = [0, 200, 400, 360];     // the car beside it, nearer (its box reaches lower)
+  assert.equal(plateBelongs([270, 445, 110, 35], target, [nearer]), false, "the nearer car's plate");
+  assert.equal(plateBelongs([660, 360, 80, 26], target, [nearer]), true, "the target's own plate");
+  assert.equal(plateBelongs([300, 200, 80, 26], target, []), false, 'too high on the vehicle to be its plate');
+  assert.equal(plateBelongs([10, 10, 50, 20], null, []), true, 'no vehicle known: any plate');
+});
+test('plate reads from one photo need a plate wide enough to hold its characters', () => {
+  const r = (value, frame, px) => ({ value, confidence: 90, frame, detector: 0.7, engine: 'plate-ocr', px });
+  assert.equal(votePlates([r('TN11AH1895', 0, 60), r('TN11AH1895', 0, 60)]).accepted, false, 'small plate, one photo');
+  assert.equal(votePlates([r('TN11AH1895', 0, PLATE_SINGLE_FRAME_PX), r('TN11AH1895', 0, PLATE_SINGLE_FRAME_PX)]).accepted, true);
+  assert.equal(votePlates([r('TN11AH1895', 0, 60), r('TN11AH1895', 2, 64)]).accepted, true, 'two photos agree');
+});
+test('sharpness ignores contrast: a crisp faint edge beats a blurred strong one', () => {
+  const w = 40, h = 20;
+  const edge = (lo, hi, blur) => Float32Array.from({ length: w * h }, (_, i) => { const x = i % w; return lo + (hi - lo) / (1 + Math.exp(-(x - 20) / blur)); });
+  assert.ok(sharpnessOf(edge(120, 150, 0.3), w, h) > sharpnessOf(edge(20, 240, 4), w, h));
+});
+test('contrast stretch spreads a hazy plate to the full range', () => {
+  const d = new Uint8ClampedArray(400 * 4);
+  for (let i = 0; i < 400; i++) { const v = i < 200 ? 110 : 150; d.set([v, v, v, 255], i * 4); }
+  stretchContrast(d);
+  assert.equal(d[0], 0); assert.equal(d[399 * 4], 255); assert.equal(d[3], 255, 'alpha untouched');
+});

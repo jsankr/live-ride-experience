@@ -363,6 +363,10 @@ try {
   await evidencePage.evaluate(() => window.__voice.runVoice(window.__voice.parseCommand('camera')));
   assert.equal(await evidencePage.evaluate(() => document.body.classList.contains('immersive')), true, 'voice "camera" reopens the full-screen camera');
   // a hands-free detection: focus/zoom, burst, and the zoomed-in vehicle shown on the HUD
+  // a phone's GPS keeps reporting; the emulated one reports once, so move it a step (same air
+  // cell) the way a real fix stream would, or a slow page can outlive the 15 s fix window
+  await evidence.setGeolocation({ latitude: 12.97161, longitude: 77.59461 });
+  await evidencePage.waitForTimeout(300);
   await evidencePage.evaluate(() => window.__autoCapture({ type: 'Two-wheeler', vehicleClass: 'motorcycle', distanceM: 12, lateralM: -0.6, closingKmh: 60, oncomingKmh: 30, ownSpeedKmh: 30, score: 0.9, sightings: 4, spanS: 1, keep: 'left', box: [0.25, 0.35, 0.4, 0.4] }));
   await evidencePage.locator('#hudZoom').waitFor();
   assert.equal((await evidencePage.locator('#hudAlert').innerText()).trim(), '✓ Saved');
@@ -387,7 +391,11 @@ try {
   await evidencePage.getByText('Air at capture · India AQI 233', { exact: false }).waitFor();
   assert.equal(await evidencePage.locator('#rpType').inputValue(), 'Two-wheeler');
   await evidencePage.getByText('Direction estimate', { exact: true }).waitFor();
-  assert.equal(await evidencePage.locator('#rpPlate').inputValue(), 'KA01AB1234');
+  // The plate model ran and found no plate in the fake camera's picture. Reading other parts of
+  // the vehicle as a plate made up registrations (7 Dec), so nothing is filled in; the manual
+  // plate area below still reads one.
+  assert.equal(await evidencePage.locator('#rpPlate').inputValue(), '');
+  assert.equal(await evidencePage.evaluate(async () => { const { db } = await import('/js/db.js'); return (await db.all('reports'))[0].analysis.plateNote; }), 'no number plate found on this vehicle in the photos');
   const color = await evidencePage.evaluate(async () => {
     const { analyzeEvidence } = await import('/js/evidence-analysis.js');
     const canvas = document.createElement('canvas');
@@ -420,7 +428,7 @@ try {
   assert.equal(report.plate, 'KA01AB1234');
   assert.equal(report.vehicleType, 'Two-wheeler');
   assert.equal(report.analysis.vehicle.rider, true);
-  assert.equal(report.lat, 12.9716);
+  assert.equal(report.lat, 12.97161);
   assert.ok(report.gpsTime);
   // compact storage: one key photo plus the vehicle / rider / head snapshots
   assert.ok(report.compacted && report.photos.length === 1 && report.photos[0] > 0, `photos ${report.photos}`);

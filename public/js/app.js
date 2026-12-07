@@ -27,6 +27,8 @@ if (window.__RIDELENS_SHELL_BUILD !== BUILD) {
 import { rememberPlace, savePlace, unsavePlace, forgetPlace, rideEnds, suggestPlaces, ago } from './places.js';
 import { inTimeRange, REPORT_KINDS, fromOldDetector, selectReports, selectClips, selectEvents, removeEvents } from './select.js';
 import { Dashcam, fileName, retention, overlapping, stamp, DAY_PARTS, srtToVtt } from './dashcam.js';
+import { planShareParts, logFileName, fmtMB } from './share-pack.js';
+import { telemetryData, telemetryLines, createTelemetryLayer, drawTelemetryPanel, panelSize } from './telemetry-overlay.js';
 import { mergeHazards, hazardsGeoJson, hazardsCsv } from './hazards.js';
 import { createNavHud } from './nav-hud.js';
 import { createHudWeather } from './hud-weather.js';
@@ -45,7 +47,7 @@ const G = 9.80665;
 
 // ---------------- settings ----------------
 const settings = (() => {
-  const def = { skin: DEFAULT_SKIN, camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcBurn: false, w3wKey: '', rawLog: true, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true, wideLens: true, hudGraphs: true, hudLayout: 'full', keepRideVideo: true };
+  const def = { skin: DEFAULT_SKIN, camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcStamp: true, w3wKey: '', rawLog: true, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true, wideLens: true, hudGraphs: true, hudLayout: 'full', keepRideVideo: true };
   try {
     const v = { ...def, ...JSON.parse(localStorage.getItem('ridelens.settings') || '{}') };
     if (!v.rawLogDefaultV2) { v.rawLog = true; v.rawLogDefaultV2 = true; }
@@ -668,22 +670,76 @@ async function packInfo(ride) {
   const el = $('apInfo'); if (!el) return;
   const { clips } = await packClips(ride);
   const log = (ride.watch || []).reduce((a, w) => a + (w.log?.length || 0), 0);
-  el.textContent = `${clips.length ? `${clips.length} video clip${clips.length > 1 ? 's' : ''}, ${(clips.reduce((a, c) => a + c.size, 0) / 1e6).toFixed(0)} MB` : 'No video kept for this time (turn on Setup → Keep the whole ride video)'} · detector log: ${log ? `${log} checks` : 'not recorded on this ride'}. Pick the minutes where you saw wrong-side riders.`;
+  const parts = planShareParts([{ size: 0 }, ...clips.flatMap((c) => (c.srt ? [{ size: c.size }, { size: c.srt.length }] : [{ size: c.size }]))]).length;
+  el.textContent = `${clips.length ? `${clips.length} video clip${clips.length > 1 ? 's' : ''}, ${(clips.reduce((a, c) => a + c.size, 0) / 1e6).toFixed(0)} MB` : 'No video kept for this time (turn on Setup → Keep the whole ride video)'} · detector log: ${log ? `${log} checks` : 'not recorded on this ride'}${parts > 1 ? ` · shared in ${parts} parts` : ''}. Pick the minutes where you saw wrong-side riders.`;
 }
+// One tap prepares the pack; each part is then shared from its own tap (see share-pack.js for
+// why a single share of the whole pack never opened the share sheet).
+let packBusy = false;
 async function shareAnalysisPack(ride) {
-  const { from, to, clips } = await packClips(ride);
-  const inWin = (t) => t >= from - 5000 && t <= to + 5000;
-  const watch = (ride.watch || []).map((w) => ({ ...w, log: (w.log || []).filter((e) => inWin(e.t)) }));
-  const pack = { format: 'ridelens-analysis', version: 1, window: { from, to }, ride: { id: ride.id, summary: ride.summary, detector: ride.detector,
-    track: (ride.track || []).filter((p) => inWin(p.t)), events: (ride.events || []).filter((e) => inWin(e.t)), watch },
-    clips: clips.map((c) => ({ name: c.name, start: c.start, end: c.end })), reports: (await rideWrongSide(ride)).filter((r) => inWin(r.t)).map((r) => ({ t: r.t, auto: r.auto, status: r.status })) };
-  const files = [new File([JSON.stringify(pack)], `RideLens_analysis_${stamp(from).replace(' ', '_').replace(/:/g, '-')}.json`, { type: 'application/json' })];
-  for (const c of clips) { const blob = await db.get('clipData', c.id); if (blob) files.push(new File([blob], c.name, { type: c.mime })); }
-  if (files.length === 1) toast('No video kept for this time: sharing the detector log only', 4000);
+  if (packBusy) return;
+  packBusy = true;
+  const btn = document.querySelector('#rideDocs [data-doc="pack"]');
+  if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
   try {
-    if (navigator.canShare?.({ files })) await navigator.share({ files, title: 'RideLens analysis pack' });
-    else for (const f of files) download(f.name, f);
-  } catch (e) { if (e?.name !== 'AbortError') toast(e.message || 'Could not share', 4000); }
+    const { from, to, clips } = await packClips(ride);
+    const inWin = (t) => t >= from - 5000 && t <= to + 5000;
+    const watch = (ride.watch || []).map((w) => ({ ...w, log: (w.log || []).filter((e) => inWin(e.t)) }));
+    const pack = { format: 'ridelens-analysis', version: 1, window: { from, to }, ride: { id: ride.id, summary: ride.summary, detector: ride.detector,
+      track: (ride.track || []).filter((p) => inWin(p.t)), events: (ride.events || []).filter((e) => inWin(e.t)), watch },
+      clips: clips.map((c) => ({ name: c.name, start: c.start, end: c.end })), reports: (await rideWrongSide(ride)).filter((r) => inWin(r.t)).map((r) => ({ t: r.t, auto: r.auto, status: r.status })) };
+    const base = `RideLens_analysis_${stamp(from).replace(' ', '_').replace(/:/g, '-')}`;
+    const json = JSON.stringify(pack);
+    const jsonFile = new File([json], `${base}.json`, { type: 'application/json' });
+    const okJson = !!navigator.canShare?.({ files: [jsonFile] });
+    const logFile = okJson ? jsonFile : new File([json], logFileName(base, false), { type: 'text/plain' });
+    const items = [{ name: logFile.name, size: logFile.size, file: logFile, label: 'detector log' }];
+    for (const c of clips) {
+      const blob = await db.get('clipData', c.id); // a reference to the stored video, not a copy
+      if (blob) items.push({ name: c.name, size: blob.size, file: new File([blob], c.name, { type: c.mime }), label: `${stamp(c.start).slice(11, 16)}–${stamp(c.end).slice(11, 16)}` });
+      if (srtOf(c)) items.push({ name: c.name.replace(/\.\w+$/, '.srt'), size: c.srt.length, file: srtOf(c), label: 'stamp subtitles' });
+    }
+    openPackSheet(planShareParts(items), clips.length);
+  } catch (e) { toast(e.message || 'Could not prepare the pack', 4000); }
+  finally { packBusy = false; if (btn) { btn.disabled = false; btn.textContent = 'Share video + detector log'; } }
+}
+const srtOf = (c) => (c.srt ? new File([c.srt], c.name.replace(/\.\w+$/, '.srt'), { type: 'text/plain' }) : null);
+function openPackSheet(parts, clipCount) {
+  let dlg = $('packDialog');
+  if (!dlg) { dlg = document.createElement('dialog'); dlg.id = 'packDialog'; dlg.className = 'sheet'; document.body.append(dlg); }
+  const total = parts.reduce((a, p) => a + p.bytes, 0);
+  const canShare = !!navigator.share;
+  const render = () => {
+    dlg.innerHTML = `<div class="sheet-body">
+      <div class="card-head"><h3>Analysis pack</h3><button class="ghost" data-pk="close">Close</button></div>
+      <p class="muted" style="margin:0 0 8px">${clipCount ? `${clipCount} clip${clipCount > 1 ? 's' : ''} + detector log` : 'Detector log only (no video kept for this time)'} · ${fmtMB(total)} · ${parts.length} part${parts.length > 1 ? 's' : ''}.
+        ${canShare ? 'Tap each part to share it (the phone allows one share sheet per tap, up to 10 files).' : 'This browser cannot share files: each part downloads instead.'}</p>
+      ${parts.length > 6 ? '<p class="banner" style="margin:0 0 8px">That is a lot of video. Narrowing the from/to time to the minutes you need makes it much smaller.</p>' : ''}
+      <div class="pack-parts">${parts.map((p, i) => `<div class="pack-part${p.done ? ' done' : ''}">
+        <span><b>Part ${i + 1}</b> <span class="muted">${fmtMB(p.bytes)} · ${p.items.map((it) => esc(it.label)).join(', ')}</span></span>
+        <button ${p.done ? 'class="ghost"' : ''} data-pk="${i}">${p.done ? 'Shared ✓' : canShare ? 'Share' : 'Download'}</button></div>`).join('')}</div>
+    </div>`;
+  };
+  render();
+  dlg.onclick = async (e) => {
+    const k = e.target.closest('[data-pk]')?.dataset.pk; if (k == null) return;
+    if (k === 'close') { dlg.close(); return; }
+    const i = +k, part = parts[i], files = part.items.map((it) => it.file);
+    // straight from the tap: no awaiting before share(), or the browser refuses
+    if (navigator.canShare?.({ files })) {
+      try { await navigator.share({ files, title: `RideLens analysis pack, part ${i + 1} of ${parts.length}` }); part.done = true; }
+      catch (err) { if (err?.name !== 'AbortError') toast(err?.name === 'NotAllowedError' ? 'The phone refused the share: tap the part again' : err.message || 'Could not share', 4000); }
+      render(); return;
+    }
+    if (files.length > 1 && navigator.share) { // this browser takes fewer files at once: one file per part
+      parts.splice(i, 1, ...part.items.map((it) => ({ items: [it], bytes: it.size })));
+      toast('This browser shares one file at a time: tap each part', 3500);
+      render(); return;
+    }
+    for (const f of files) download(f.name, f);
+    part.done = true; render();
+  };
+  if (!dlg.open) dlg.showModal();
 }
 async function reportImages(list) {
   const out = {};
@@ -1145,6 +1201,7 @@ async function setCamera(on) {
     if (on) loadDetector().catch(() => {});
     if (on && settings.autoWatch) startAuto(); else stopAuto();
     if (on && settings.dashcam) startDashcam(); else stopDashcam();
+    liveStamp(on);
     $('camOff').hidden = on; $('captureBtn').disabled = !on;
     if (!on && immersive) setImmersive(false);
     $('camToggle').textContent = on ? 'Stop camera' : 'Start camera';
@@ -1215,6 +1272,8 @@ function setImmersive(on) {
   // The controls must be inside camBox for native element fullscreen.
   if (on) $('hud').querySelector('.hud-lower').append($('musicFab'));
   else $('tripQuick').before($('musicFab'));
+  // the live stamp sits with the lower HUD in full screen, in the picture's corner otherwise
+  if ($('camStamp')) { if (on) $('hud').querySelector('.hud-lower').prepend($('camStamp')); else $('camOverlay').after($('camStamp')); stampKey = ''; }
   clearInterval(hudTimer);
   if (on) {
     try { $('camBox').requestFullscreen?.({ navigationUI: 'hide' })?.catch?.(() => {}); } catch { /* iPhone: no element full screen; the fixed full-window layout is used */ }
@@ -2333,23 +2392,52 @@ refreshMusicUi();
 // ---------------- dashcam ----------------
 let dashcam = null, pendingLocks = [];
 const DC_BITRATE = { 480: 1000000, 720: 2500000, 1080: 4500000, 2160: 16000000 };
-function dcOverlay() {
+// what the video stamp shows: the ride's GPS while recording, else the navigation GPS
+function dcTelemetry() {
   const sn = analyzer.snapshot();
-  const fresh = sn.fix && Date.now() - (sn.fix.t ?? 0) < 5000;
-  const spd = fresh && sn.speedSrc !== 'none' ? `${fmtSpeed(sn.speedKmh)} ${speedUnit()}` : `— ${speedUnit()}`;
-  return [`${stamp(Date.now())}  ·  ${spd}`, fresh ? `${sn.fix.lat.toFixed(5)}, ${sn.fix.lon.toFixed(5)}  ·  RideLens` : 'GPS —  ·  RideLens'];
+  const fresh = !!sn.fix && Date.now() - (sn.fix.t ?? 0) < 5000;
+  const fix = fresh ? { ...sn.fix, alt: sn.fix.alt ?? sn.alt } : navHud.fix;
+  const speedKmh = fresh && sn.speedSrc !== 'none' ? sn.speedKmh : sn.speedSrc === 'obd' ? sn.speedKmh : navHud.speedKmh ?? null;
+  return telemetryData({ t: Date.now(), speedKmh, imperial: imperial(), fix, fresh: !!fix });
+}
+const dcOverlay = () => telemetryLines(dcTelemetry());
+// default on: the stamp is in the picture. A new key, not dcBurn: settings are saved whole, so
+// every install already holds dcBurn: false from the old default and would never see the stamp.
+const dcBurnOn = () => settings.dcStamp !== false;
+// The same panel over the live camera (camera page always; full screen while the dashcam
+// records), so the rider sees exactly what the video carries.
+let stampTimer = null, stampKey = '';
+function drawLiveStamp() {
+  const cv = $('camStamp'); if (!cv) return;
+  const show = camOn && dcBurnOn() && (!immersive || !!dashcam);
+  cv.hidden = !show;
+  if (!show) return;
+  const td = dcTelemetry();
+  const cssW = cv.clientWidth; if (!cssW) return;
+  const dpr = Math.min(3, window.devicePixelRatio || 1), S = (cssW * dpr) / 0.66, { w, h } = panelSize(S);
+  const key = `${w}|${JSON.stringify(td)}`;
+  if (key === stampKey) return;
+  stampKey = key;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const g = cv.getContext('2d'); g.clearRect(0, 0, w, h);
+  drawTelemetryPanel(g, 0, 0, S, td);
+}
+function liveStamp(on) {
+  clearInterval(stampTimer); stampTimer = null; stampKey = '';
+  if (on) { drawLiveStamp(); stampTimer = setInterval(drawLiveStamp, 500); } else if ($('camStamp')) $('camStamp').hidden = true;
 }
 function startDashcam() {
   if (dashcam || !camOn) return;
   const q = +settings.dcQuality || 720;
-  dashcam = new Dashcam({ height: q, bitsPerSecond: DC_BITRATE[q], burnIn: settings.dcBurn === true, segmentMs: (+settings.dcSegmentSec || 60) * 1000, /* dcSegmentSec: test-only override */ getOverlay: dcOverlay, onSegment: saveSegment,
+  dashcam = new Dashcam({ height: q, bitsPerSecond: DC_BITRATE[Math.min(q, dcBurnOn() ? 1080 : q)], burnIn: dcBurnOn(), segmentMs: (+settings.dcSegmentSec || 60) * 1000, /* dcSegmentSec: test-only override */
+    getOverlay: dcOverlay, getTelemetry: dcTelemetry, makeLayer: (w, h) => createTelemetryLayer(w, h), onSegment: saveSegment,
     onError: (e) => { $('dcStatus').textContent = `Error: ${e.message}`; } });
   if (!dashcam.supported) { $('dcStatus').textContent = 'This browser cannot record video'; dashcam = null; return; }
   try { dashcam.start($('camVideo')); } catch (e) { $('dcStatus').textContent = e.message; dashcam = null; return; }
   navigator.storage?.persist?.().catch(() => {});
   const { width: rw, height: rh } = dashcam, want = +settings.dcQuality;
   const got = Math.min(rw, rh);
-  $('dcStatus').textContent = `● Recording ${dashcam.mime.startsWith('video/mp4') ? 'MP4' : 'WebM'} · ${rw}×${rh}${got < want ? ' (camera limit)' : ''}${dashcam.burnIn ? ' · stamp burned in' : ' · stamp as subtitles'}`;
+  $('dcStatus').textContent = `● Recording ${dashcam.mime.startsWith('video/mp4') ? 'MP4' : 'WebM'} · ${rw}×${rh}${dashcam.burnIn && want > 1080 ? ' (stamped video is 1080p)' : got < want ? ' (camera limit)' : ''}${dashcam.burnIn ? ' · date, time, GPS and speed in the picture' : ' · stamp as subtitles only'}`;
 }
 function stopDashcam() { dashcam?.stop(); dashcam = null; $('dcStatus').textContent = settings.dashcam ? 'Starts with the camera' : 'Off'; }
 
@@ -2527,7 +2615,7 @@ const bindDc = (id, key, after) => { const el = $(id); if (el.type === 'checkbox
 bindDc('dcOn', 'dashcam', () => { if (settings.dashcam && camOn) startDashcam(); else stopDashcam(); });
 bindDc('dcDays', 'dcDays', () => enforceRetention().then(renderClips));
 bindDc('dcQuality', 'dcQuality', async () => { if (camOn) { await setCamera(false); await setCamera(true); } });
-bindDc('dcBurn', 'dcBurn', () => { if (dashcam) { stopDashcam(); startDashcam(); } });
+bindDc('dcBurn', 'dcStamp', () => { if (dashcam) { stopDashcam(); startDashcam(); } stampKey = ''; drawLiveStamp(); });
 $('dcStatus').textContent = settings.dashcam ? 'Starts with the camera' : 'Off';
 
 // ---------------- capability check (real, per device) ----------------

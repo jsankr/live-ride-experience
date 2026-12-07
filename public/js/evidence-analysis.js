@@ -130,6 +130,8 @@ function bodyColour(image, [x, y, w, h], skip = null) {
 // ---- plate voting across frames ----
 // reads: [{ value, confidence (OCR 0-100), detector (0-1|null), frame }]. The same valid
 // registration read in two or more frames is far more trustworthy than one high OCR score.
+export const PLATE_MIN_PX = 56;            // narrower than this, characters are ~4 px wide: not read at all
+export const PLATE_SINGLE_FRAME_PX = 90;   // a read from one photo only is trusted from this width up
 export function votePlates(reads) {
   if (!reads.length) return null;
   const by = new Map();
@@ -149,9 +151,48 @@ export function votePlates(reads) {
   // and beat every other reading. Tesseract-only reads keep the older rule.
   const runnerUp = [...by.values()].filter((g) => g !== best).reduce((m, g) => Math.max(m, g.votes), 0);
   const modelReads = reads.some((r) => r.engine === 'plate-ocr');
-  const accepted = modelReads ? best.votes >= 2 && best.votes > runnerUp
+  // Reads of ONE photo share its blur, so their agreeing says less than two photos agreeing:
+  // from a single photo the plate must also be big enough to hold its characters (px: plate
+  // width in that photo). Two photos reading the same plate are accepted as before.
+  const bestReads = reads.filter((r) => r.value === best.value);
+  const bestFrames = new Set(bestReads.map((r) => r.frame)).size;
+  const bigEnough = bestReads.some((r) => r.px == null || r.px >= PLATE_SINGLE_FRAME_PX);
+  const accepted = modelReads ? best.votes >= 2 && best.votes > runnerUp && (bestFrames >= 2 || bigEnough)
     : best.confidence >= 75 || best.votes >= 2 || ((best.detector ?? 0) >= 0.6 && best.confidence >= 30);
   return { ...best, framesRead: frames, accepted };
+}
+
+// How crisp a plate crop is, independent of its brightness and contrast: mean squared
+// gradient over the squared spread of its grey levels. Used to keep the clearest plate
+// snapshot (the report showed a blurred one picked only for its detector score).
+export function sharpnessOf(gray, w, h) {
+  if (w < 3 || h < 3) return 0;
+  const sorted = Float32Array.from(gray).sort();
+  const lo = sorted[Math.floor(sorted.length * 0.05)], hi = sorted[Math.floor(sorted.length * 0.95)];
+  const spread = Math.max(12, hi - lo);
+  let sum = 0, n = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    sum += (gray[i + 1] - gray[i - 1]) ** 2 + (gray[i + w] - gray[i - w]) ** 2; n++;
+  }
+  return n ? sum / n / (spread * spread) : 0;
+}
+function plateSharpness(image, box) {
+  const w = 160, c = imageRegion(image, box, w), h = c.height;
+  const { data } = c.getContext('2d').getImageData(0, 0, w, h);
+  const gray = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) gray[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
+  return sharpnessOf(gray, w, h);
+}
+// Whose plate is it? A plate inside the tracked vehicle's box can still belong to a nearer
+// vehicle overlapping it (7 Dec: the report showed the plate of the car beside the flagged
+// one). A plate counts for the target only if no other vehicle that is nearer (its box
+// reaches lower in the picture) also contains it.
+export function plateBelongs(plate, target, others = []) {
+  const cx = plate[0] + plate[2] / 2, cy = plate[1] + plate[3] / 2;
+  const holds = (b) => cx >= b[0] && cx <= b[0] + b[2] && cy >= b[1] + b[3] * 0.3 && cy <= b[1] + b[3] * 1.05;
+  if (!target || !holds(target)) return !target;
+  return !others.some((o) => o !== target && holds(o) && o[1] + o[3] > target[1] + target[3] + 0.04 * target[3] && iou(o, target) < 0.6);
 }
 
 function likelyPlateRegions(image, [x, y, w, h]) {
@@ -276,7 +317,8 @@ export async function analyzeEvidence(photos, onProgress, hint = null, { allFram
       try {
         const known = photo.subjectBox || photo.frameBox; // where the followed vehicle is in this photo
         const here = known ? { ...hint, box: known } : hint;
-        let result = findSubjects(await detector.detect(image, 15, 0.3), image.width, image.height, here);
+        const preds = await detector.detect(image, 15, 0.3);
+        let result = findSubjects(preds, image.width, image.height, here);
         if (known) {
           const kb = [known[0] * image.width, known[1] * image.height, known[2] * image.width, known[3] * image.height];
           // the detector's box only if it is the same vehicle; else the watcher's own box
@@ -286,7 +328,7 @@ export async function analyzeEvidence(photos, onProgress, hint = null, { allFram
               rank: Math.sqrt(kb[2] * kb[3] / (image.width * image.height)) * (photo.subjectBox ? 1 : 0.5), locked: true };
           } else { result.rank *= photo.subjectBox ? 2 : 1; result.locked = true; } // close-up shots first
         }
-        if (result) regions.push({ ...result, frame: photo.index });
+        if (result) regions.push({ ...result, frame: photo.index, others: preds.filter((p) => labels[p.class] && iou(p.bbox, result.box) < 0.6).map((p) => p.bbox) });
       } finally { image.close(); }
     }
   } catch { unavailable = true; }
@@ -298,7 +340,7 @@ export async function analyzeEvidence(photos, onProgress, hint = null, { allFram
   // distant vehicles, on the vehicle enlarged. Plates inside the vehicle win; each is read
   // by OCR and the frames vote.
   const reads = [];
-  let plateCrop = null, plateModel = 'ok';
+  let plateCrop = null, plateModel = 'ok', tooSmall = 0;
   const targets = (regions.length ? regions : frames.map(({ index }) => ({ frame: index }))).slice(0, allFrames ? 99 : 4);
   for (const [n, target] of targets.entries()) {
     say(`Reading the number plate: photo ${n + 1} of ${targets.length}…`);
@@ -309,20 +351,24 @@ export async function analyzeEvidence(photos, onProgress, hint = null, { allFram
         found = await detectPlates(image);
         if (target.box && target.box[2] * target.box[3] < 0.25 * image.width * image.height) found.push(...await detectPlates(image, pad(target.box, 0.15)));
       } catch { plateModel = 'unavailable'; }
-      const inside = (b) => !target.box || (b[0] + b[2] / 2 >= target.box[0] && b[0] + b[2] / 2 <= target.box[0] + target.box[2] && b[1] + b[3] / 2 >= target.box[1] && b[1] + b[3] / 2 <= target.box[1] + target.box[3] * 1.05);
       // A plate is wider than tall (two-line two-wheeler plates ~1.7:1). The plate model also
       // fires on the rider's own speedometer display, which is almost square: dropped here.
       const plateShaped = (b) => b[2] / Math.max(1, b[3]) >= 1.3;
-      found = found.filter((pl) => inside(pl.box) && plateShaped(pl.box)).sort((a, b) => b.score - a.score);
+      found = found.filter((pl) => plateBelongs(pl.box, target.box, target.others) && plateShaped(pl.box)).sort((a, b) => b.score - a.score);
       if (found.length && target.box) target.plateBox = found[0].box;
       for (const pl of found.slice(0, 1)) {
-        if (!plateCrop || pl.score > plateCrop.score) plateCrop = { score: pl.score, frame: target.frame, blob: await cropJpeg(image, pad(pl.box, 0.06), 480, 0.92) };
+        const px = Math.round(pl.box[2]);
+        // the clearest, largest plate is the one the report shows (not just the likeliest box)
+        const quality = pl.score * Math.min(1, px / 160) * Math.min(1, plateSharpness(image, pl.box) / 0.05);
+        if (!plateCrop || quality > plateCrop.quality) plateCrop = { score: pl.score, quality, px, frame: target.frame, blob: await cropJpeg(image, pad(pl.box, 0.06), 480, 0.92) };
+        // too few pixels to hold its characters: any "read" would be invented by the reader
+        if (px < PLATE_MIN_PX) { tooSmall++; continue; }
         // plate text model first; Tesseract only if it finds no valid registration
         let modelRead = false;
         try {
           for (const r of await readPlateText(image, pl.box)) {
             const candidate = plateCandidate({ text: r.text, confidence: Math.round(r.confidence * 100) });
-            if (candidate) { reads.push({ ...candidate, frame: target.frame, detector: +pl.score.toFixed(2), engine: 'plate-ocr' }); modelRead = true; }
+            if (candidate) { reads.push({ ...candidate, frame: target.frame, detector: +pl.score.toFixed(2), engine: 'plate-ocr', px }); modelRead = true; }
           }
         } catch { /* model unavailable: Tesseract below */ }
         if (modelRead) continue;
@@ -333,13 +379,15 @@ export async function analyzeEvidence(photos, onProgress, hint = null, { allFram
             const candidate = plateCandidate(await recognizeRegion(image, crop, onProgress, mode, kind === 'otsu', false));
             if (!candidate) continue;
             here.push(candidate.value);
-            reads.push({ ...candidate, frame: target.frame, detector: +pl.score.toFixed(2) });
+            reads.push({ ...candidate, frame: target.frame, detector: +pl.score.toFixed(2), px });
             if (here.filter((v) => v === candidate.value).length >= 2 && !allFrames) break; // two agreeing reads in this frame are enough
           }
         } catch { unavailable = true; }
       }
-      // fallback when the plate model is unavailable or found nothing: older brightness heuristics
-      if (!found.length && !reads.length) {
+      // Only when the plate model could not run: older brightness heuristics. When the model
+      // ran and found no plate on this vehicle, reading random parts of its body only made up
+      // registrations, so nothing is read then.
+      if (plateModel === 'unavailable' && !found.length && !reads.length) {
         try {
           const [x, y, w, h] = target.box || [0, 0, image.width, image.height];
           const precise = target.box ? likelyPlateRegions(image, target.box) : [];
@@ -396,7 +444,10 @@ export async function analyzeEvidence(photos, onProgress, hint = null, { allFram
     color: top.color, rider: top.rider, riders: top.riders, frame: top.frame, locked: !!top.locked };
   return {
     vehicle: vehicle ?? null, plate,
-    plateBox: plateCrop ? { score: +plateCrop.score.toFixed(2), frame: plateCrop.frame } : null,
+    plateBox: plateCrop ? { score: +plateCrop.score.toFixed(2), frame: plateCrop.frame, px: plateCrop.px } : null,
+    // why nothing was filled in, for the report (a blank is honest; a guessed plate is not)
+    plateNote: plate?.accepted ? null : !plateCrop ? 'no number plate found on this vehicle in the photos'
+      : tooSmall && !plate ? `plate only ${plateCrop.px} px wide in the best photo: too small to read` : plate ? 'read differently in different photos: check the snapshot' : 'plate too blurred to read',
     helmet: twoWheeler ? { ...helmetVerdict(helmetScores), model: helmetModel } : null,
     crops, models: { plate: plateModel, helmet: twoWheeler ? helmetModel : 'not needed' },
     notAssessed: NOT_ASSESSED.map(([item, why]) => ({ item, why })),
