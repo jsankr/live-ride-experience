@@ -622,5 +622,8 @@ table.events tr.sel td { background: color-mix(in srgb, var(--status-critical) 1
 /* telemetry stamp over the live camera: the same panel the dashcam burns into the video */
 .cam-stamp { position: absolute; left: 10px; bottom: 10px; width: min(62%, 360px); height: auto; aspect-ratio: 0.66 / 0.215; pointer-events: none; z-index: 2; }
 .cam-stamp[hidden] { display: none; }
-.hud-lower .cam-stamp { position: static; width: min(78vw, 400px); }
+/* full-screen camera: the stamp floats just above the bottom stack instead of taking a row in it,
+   so it can never push the controls off a short (landscape) screen */
+.hud-lower { position: relative; }
+.hud-lower .cam-stamp { position: absolute; left: 0; bottom: calc(100% + 6px); width: min(78vw, 400px, 62vh); }
 #hud:is([data-hud-layout="minimal"], [data-hud-layout="map"]) .cam-stamp { display: none !important; }
