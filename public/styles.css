@@ -611,3 +611,16 @@ table.events tr.sel td { background: color-mix(in srgb, var(--status-critical) 1
 /* every layout: an alert sits above everything (the nav column used to cover its right end) */
 #hud .hud-alert { position: relative; z-index: 4; }
 #hud .hud-hazard:not([hidden]) { z-index: 4; }
+
+/* analysis pack: one share per part (browsers open the share sheet only straight from a tap) */
+.pack-parts { display: grid; gap: 8px; }
+.pack-part { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.pack-part.done { opacity: .65; }
+.pack-part > span { min-width: 0; }
+.pack-part button { flex: none; }
+
+/* telemetry stamp over the live camera: the same panel the dashcam burns into the video */
+.cam-stamp { position: absolute; left: 10px; bottom: 10px; width: min(62%, 360px); height: auto; aspect-ratio: 0.66 / 0.215; pointer-events: none; z-index: 2; }
+.cam-stamp[hidden] { display: none; }
+.hud-lower .cam-stamp { position: static; width: min(78vw, 400px); }
+#hud:is([data-hud-layout="minimal"], [data-hud-layout="map"]) .cam-stamp { display: none !important; }

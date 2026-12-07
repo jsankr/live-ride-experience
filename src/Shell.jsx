@@ -148,7 +148,7 @@ export function Shell() {
       <div className="grid ws-grid">
         <article className="card cam-card">
           <div className="card-head"><h3>Evidence camera</h3><span className="actions"><button className="ghost" id="camFull">Full screen</button><button className="ghost" id="camToggle">Start camera</button></span></div>
-          <div className="cam" id="camBox"><video id="camVideo" playsInline muted></video><canvas id="camOverlay" className="cam-overlay" aria-hidden="true"></canvas><div className="cam-off" id="camOff">Camera off. Start it before you ride and point the phone at the road ahead. RideLens then watches on its own: no tapping while riding.</div>
+          <div className="cam" id="camBox"><video id="camVideo" playsInline muted></video><canvas id="camOverlay" className="cam-overlay" aria-hidden="true"></canvas><canvas id="camStamp" className="cam-stamp" role="img" aria-label="Video stamp: date, time, GPS and speed" hidden></canvas><div className="cam-off" id="camOff">Camera off. Start it before you ride and point the phone at the road ahead. RideLens then watches on its own: no tapping while riding.</div>
             {/* Full-screen heads-up display: everything is drawn over the live picture. */}
             <div className="hud" id="hud">
               <div className="hud-top">
@@ -218,8 +218,8 @@ export function Shell() {
         </article>
         <article className="card dashcam-card" id="dashcamCard">
           <div className="card-head"><h3>Dashcam</h3><span className="muted" id="dcStatus">Off</span></div>
-          <label className="check"><input type="checkbox" id="dcOn" defaultChecked /> <span><b>Record video while the camera is on</b><br /><span className="muted">1-minute files with date, time, speed and GPS as a subtitle track (a same-named .srt is saved with each file). Older files are overwritten; incident footage is locked.</span></span></label>
-          <label className="check"><input type="checkbox" id="dcBurn" /> <span><b>Burn the stamp into the picture</b><br /><span className="muted">Redraws every frame on the phone: at 1080p and 4K this slows wrong-side detection and road-event timing. Off unless you need the stamp inside the video itself.</span></span></label>
+          <label className="check"><input type="checkbox" id="dcOn" defaultChecked /> <span><b>Record video while the camera is on</b><br /><span className="muted">1-minute files. Date, time, GPS, speed, heading and altitude are drawn into the picture, and also saved as a same-named .srt with each file. Older files are overwritten; incident footage is locked.</span></span></label>
+          <label className="check"><input type="checkbox" id="dcBurn" defaultChecked /> <span><b>Stamp date, time and GPS into the video</b><br /><span className="muted">Shown live in the corner of the camera, and in every saved video, in any player. A stamped video is recorded at up to 1080p; turn this off to record 4K with the stamp as subtitles only.</span></span></label>
           <div className="two">
             <label>Keep recordings for <select id="dcDays"><option value="1">1 day</option><option value="3">3 days</option><option value="5">5 days</option><option value="7">7 days</option></select></label>
             <label>Quality <select id="dcQuality"><option value="480">480p (~0.5 GB/hour)</option><option value="720">720p (~1.1 GB/hour)</option><option value="1080">1080p (~2 GB/hour)</option><option value="2160">4K (~7 GB/hour, if the camera allows)</option></select></label>

@@ -150,7 +150,20 @@ export function ctcDecode(scores, T, C, dict) {
   }
   return { text, confidence: n ? sum / n : 0 };
 }
-async function recogniseLine(image, [x, y, w, h], stretch = 2) {
+// Linear contrast stretch on brightness (2nd-98th percentile to full range), same mapping for
+// all three channels: hazy, back-lit or dusty plates come out with dark characters on a light
+// ground, which the text model reads far more reliably. Pure, on an RGBA array in place.
+export function stretchContrast(data) {
+  const n = data.length / 4, lum = new Float32Array(n);
+  for (let i = 0; i < n; i++) lum[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
+  const s = Float32Array.from(lum).sort();
+  const lo = s[Math.floor(n * 0.02)], hi = s[Math.floor(n * 0.98)];
+  if (hi - lo < 8) return data;
+  const k = 255 / (hi - lo);
+  for (let i = 0; i < n * 4; i++) if (i % 4 !== 3) data[i] = Math.max(0, Math.min(255, (data[i] - lo) * k));
+  return data;
+}
+async function recogniseLine(image, [x, y, w, h], stretch = 2, enhance = false) {
   const ort = await loadOrt();
   const s = await session('platerec', 'plate-rec-en.onnx');
   const dict = await plateDict();
@@ -162,6 +175,7 @@ async function recogniseLine(image, [x, y, w, h], stretch = 2) {
   g.imageSmoothingQuality = 'high';
   g.drawImage(image, x, y, w, h, 0, 0, W, H);
   const { data } = g.getImageData(0, 0, W, H), n = W * H, f = new Float32Array(3 * n);
+  if (enhance) stretchContrast(data);
   for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) f[k * n + i] = (data[i * 4 + k] / 255 - 0.5) / 0.5;
   const out = (await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', f, [1, 3, H, W]) }))[s.outputNames[0]];
   const [, T, C] = out.dims;
@@ -176,6 +190,7 @@ export async function readPlateText(image, box) {
   for (const m of [0, 0.04]) { // tight, and with a little margin
     const b = clampBox(image, [x - w * m, y - h * m, w * (1 + 2 * m), h * (1 + 2 * m)]);
     for (const stretch of [2, 1.5]) reads.push(await recogniseLine(image, b, stretch));
+    if (m) reads.push(await recogniseLine(image, b, 2, true)); // contrast-stretched
     if (w / h < 2.4) { // two-line plate
       const top = await recogniseLine(image, [b[0], b[1], b[2], b[3] * 0.52]);
       const bottom = await recogniseLine(image, [b[0], b[1] + b[3] * 0.48, b[2], b[3] * 0.52]);

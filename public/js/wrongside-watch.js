@@ -10,6 +10,8 @@ export const REAL_WIDTH_M = { car: 1.75, motorcycle: 0.75, bicycle: 0.55, person
 export const REAL_HEIGHT_M = { car: 1.55, bus: 3.1, truck: 2.4, motorcycle: 1.6, bicycle: 1.6, person: 1.6 };
 // Approximate minimum sizes used to reject implausible ground-contact fits.
 export const MIN_SIZE_M = { car: 1.4, bus: 2.9, truck: 1.65, motorcycle: 0.6, bicycle: 0.45, person: 0.4 };
+// Typical lengths: how much flank a vehicle driving along the road can show at an offset.
+export const LENGTH_M = { car: 4.4, bus: 11, truck: 7, motorcycle: 2, bicycle: 1.8, person: 0.5 };
 export const LABELS = { motorcycle: 'Two-wheeler', car: 'Car', bus: 'Bus', truck: 'Truck / tempo', bicycle: 'Cycle' };
 const GROUP = { car: '4w', bus: '4w', truck: '4w', motorcycle: '2w', bicycle: '2w' };
 // Tracking also requires several usable observations of the vehicle itself.
@@ -53,6 +55,16 @@ export function dedupeTiles(dets, clippedOf = () => false) {
   return out;
 }
 
+// Tail-lamp red, by hue rather than by channel ratios. The ratio test (r > 1.45 g) also
+// called an orange or copper car body "lamp red", so on 7 Dec a parked copper SUV was red
+// all over (= "not a rear") and its real tail lamp did not count. Lamp lenses sit at hue
+// 335°-12° (pinkish in daylight, deep red at night); orange paint is ~20°-40°.
+export function isLampRed(r, g, b) {
+  const hi = Math.max(r, g, b), lo = Math.min(r, g, b), delta = hi - lo;
+  if (hi < 90 || hi !== r || delta / hi < 0.35) return false;
+  const hue = (60 * ((g - b) / delta) + 360) % 360;
+  return hue >= 335 || hue <= 12;
+}
 // Red tail-lamp check on a small RGBA sample of a vehicle box ({ data, width, height }).
 // Rear view: red on BOTH outer sides of the box and little in the middle (a red car or a
 // red bus front is red all over, so it is not called "rear").
@@ -63,15 +75,21 @@ export function tailLightScore({ data, width, height }) {
       const fx = x / width;
       const zone = fx < 0.3 ? 'left' : fx >= 0.7 ? 'right' : fx >= 0.38 && fx < 0.62 ? 'middle' : null;
       if (!zone) continue;
-      const i = (y * width + x) * 4, r = data[i], g = data[i + 1], b = data[i + 2];
+      const i = (y * width + x) * 4;
       cnt[zone][1]++;
-      if (r > 95 && r > 1.45 * g && r > 1.25 * b) cnt[zone][0]++; // daylight tail lamps photograph pinkish
+      if (isLampRed(data[i], data[i + 1], data[i + 2])) cnt[zone][0]++;
     }
   }
   const f = (z) => cnt[z][0] / (cnt[z][1] || 1);
   return { left: f('left'), right: f('right'), middle: f('middle') };
 }
 export const looksLikeRear = (s) => s.left >= 0.012 && s.right >= 0.012 && s.middle < 0.6 * Math.min(s.left, s.right) && s.middle < 0.15;
+// A car seen from a rear corner (parked at an angle, or one we pass) shows ONE tail lamp, at
+// one end of its box: 7 Dec, a row of parked cars in a car park, each flagged as oncoming.
+// A car coming at us shows no red lamp at its front, so one compact red cluster at an outer
+// edge, with none in the middle, means we are looking at its back. (Four-wheelers only: a
+// rider's red jacket or bag can sit at a two-wheeler's edge.)
+export const looksLikeRearCorner = (s) => Math.max(s.left, s.right) >= 0.03 && Math.max(s.left, s.right) <= 0.45 && s.middle <= 0.02;
 
 // Headlamp check on a small RGBA sample of a two-wheeler box ({ data, width, height }).
 // Indian two-wheelers made since April 2017 keep the headlamp on whenever the engine runs
@@ -163,6 +181,16 @@ export function createWrongSideTracker(options = {}) {
     // since 2017). One whose lamp was sampled at least this often and never showed either is
     // parked, whatever its numbers say (2 Dec: parked scooters at the kerb).
     parkedLampChecks: 2,
+    // Rear lamps seen this many times veto a track outright (a car coming at us shows none).
+    rearVetoSightings: 2,
+    // Parked rows (7 Dec, car park: four cars side by side, one flagged as oncoming at 60 km/h
+    // while we rode at 17): a vehicle with this many neighbours of its size at the same
+    // distance, side by side, in this many sightings, is parked, whatever its numbers say.
+    rowNeighbours: 2, rowSightings: 2,
+    // A vehicle driving along the road shows its front plus a sliver of flank. Much wider than
+    // that (in metres, at its measured distance) means it stands across our path: parked at an
+    // angle or crossing. Four-wheelers only (a two-wheeler's width is how its distance is measured).
+    maxFlankRatio: 1.6,
     // Part of our own vehicle or mount (mirror, fairing, windshield edge, handlebar, a sticker):
     // a box that keeps its place and size while our own speed changes. A vehicle ahead at our
     // speed also keeps its place, but its size changes as soon as we speed up or slow down.
@@ -237,6 +265,15 @@ export function createWrongSideTracker(options = {}) {
     for (let i = masks.length - 1; i >= 0; i--) if (t > masks[i].until) masks.splice(i, 1);
     const masked = (b) => masks.some((m) => overlap(m.box, b) > 0.6);
     const vehicles = dedupeTiles(mergeRiders(detections.filter((d) => (GROUP[d.class] || d.class === 'person') && scoreOk(d) && !masked(d.bbox))), clippedBox);
+    // neighbours in a row: same kind, similar size, same distance (box bottoms level), side by side
+    const sameRow = (a, b) => {
+      const hr = a[3] / Math.max(1, b[3]);
+      if (hr < 0.6 || hr > 1 / 0.6) return false;
+      if (Math.abs(a[1] + a[3] - (b[1] + b[3])) > 0.25 * Math.max(a[3], b[3])) return false;
+      const gap = Math.max(a[0], b[0]) - Math.min(a[0] + a[2], b[0] + b[2]); // < 0: they overlap
+      return gap <= 0.5 * Math.max(a[2], b[2]) && overlap(a, b) < 0.7;
+    };
+    const rowmates = (det) => vehicles.filter((o) => o !== det && GROUP[o.class] === GROUP[det.class] && sameRow(det.bbox, o.bbox)).length;
     // Associate detections with tracks. Box overlap alone failed for exactly the vehicles we
     // want: a small rider coming at us on the left slides sideways by more than its own width
     // between checks, so every sighting started a new track and none reached 3 sightings.
@@ -273,7 +310,8 @@ export function createWrongSideTracker(options = {}) {
       takenDet.add(pr.di); takenTrack.add(pr.id); matchOf.set(pr.di, pr.id);
     }
     vehicles.forEach((det, di) => {
-      const obs = { t, box: det.bbox, cls: det.class, score: det.score, clipped: det.clipped ?? clippedBox(det.bbox, det.tile), rear: det.rear ?? null, rider: !!det.withRider, lit: det.lit ?? null };
+      const obs = { t, box: det.bbox, cls: det.class, score: det.score, clipped: det.clipped ?? clippedBox(det.bbox, det.tile), rear: det.rear ?? null, rider: !!det.withRider, lit: det.lit ?? null,
+        row: rowmates(det) >= cfg.rowNeighbours };
       const id = matchOf.get(di);
       if (id != null) {
         const tr = tracks.get(id);
@@ -328,12 +366,19 @@ export function createWrongSideTracker(options = {}) {
       if (span < cfg.minSpanS) { tr.decision = { t, cls, sightings: good.length, reason: 'seen too briefly' }; continue; }
       const { slope, r2, se } = fit(good, cfg.boxNoiseFrac);
       if (r2 < cfg.minFitR2) { tr.decision = { t, cls, sightings: good.length, reason: 'unsteady approach' }; continue; }
-      // Rear-lamp evidence vetoes an otherwise plausible approach.
+      // Rear-lamp evidence vetoes an otherwise plausible approach: half the lamp checks, or
+      // two of them (a long track of a parked car should not need lamps in every frame).
       const checked = good.filter((o) => o.rear != null);
       const rear = checked.filter((o) => o.rear).length;
-      if (rear >= Math.max(1, checked.length / 2)) {
+      if (rear >= Math.min(cfg.rearVetoSightings, Math.max(1, checked.length / 2))) {
         tr.vetoed = 'rear lamps';
         tr.decision = { t, cls, sightings: good.length, reason: 'possible rear lamps' };
+        continue;
+      }
+      const inRow = good.filter((o) => o.row).length;
+      if (inRow >= Math.max(cfg.rowSightings, good.length / 3)) {
+        tr.vetoed = 'parked row';
+        tr.decision = { t, cls, sightings: good.length, reason: 'in a row of parked vehicles' };
         continue;
       }
       const own = ownSpeedKmh;
@@ -351,6 +396,19 @@ export function createWrongSideTracker(options = {}) {
       const f = frameW / (2 * tanHalf());
       const roadTrack = good.map((o) => ({ t: o.t, d: f * camHeight / (o.box[1] + o.box[3] - gs.horizonY) }));
       if (roadTrack.some((o) => !Number.isFinite(o.d) || o.d <= 0)) continue;
+      if (tr.group === '4w') {
+        // how wide it looks (m, at its road distance) against a vehicle driving along the road
+        const k = Math.max(1, gs.sizeM / prior), len = LENGTH_M[cls];
+        const ratios = good.map((o, i) => {
+          const d = roadTrack[i].d, lat = Math.abs(((o.box[0] + o.box[2] / 2) / frameW - 0.5) * 2 * d * tanHalf());
+          return (o.box[2] * d / f) / (REAL_WIDTH_M[cls] * k + (lat * len) / (d + len));
+        }).sort((a, b) => a - b);
+        if (ratios[ratios.length >> 1] > cfg.maxFlankRatio) {
+          tr.vetoed = 'across the road';
+          tr.decision = { t, cls, sightings: good.length, reason: 'standing across the road (parked at an angle or crossing)' };
+          continue;
+        }
+      }
       const ground = fit(roadTrack, cfg.boxNoiseFrac);
       if (ground.r2 < cfg.minFitR2 || ground.slope >= 0) {
         tr.decision = { t, cls, sightings: good.length, reason: 'unsteady road approach' }; continue;
@@ -481,6 +539,23 @@ export function createSubjectFollower({ followS = 2.5, keepShots = 6 } = {}) {
   };
 }
 
+// ---------- frame time ----------
+// When was the frame a check looks at actually taken? A busy phone (7 Dec: 41% of motion
+// readings bunched, camera + dashcam + detector at once) shows the camera late and in bursts.
+// Stamping each check with the clock when it ran then puts a stale frame at a later time than
+// it was taken, and when the picture catches up the vehicle seems to close in a fraction of
+// the time it really took: a parked car "closing at 60 km/h" while we rode at 17. Every speed
+// the tracker measures is distance over time, so the time must be the frame's own.
+// meta: the last requestVideoFrameCallback metadata plus `at` (performance time it arrived).
+// Returns { perfMs, n } (capture time on the performance clock, frame counter), or null when
+// there is no recent frame metadata (callbacks unsupported or stalled: use the clock instead).
+export function frameStamp(meta, nowMs, maxAgeMs = 1000) {
+  if (!meta || !(nowMs - meta.at <= maxAgeMs)) return null;
+  const perf = Number.isFinite(meta.captureTime) ? meta.captureTime
+    : Number.isFinite(meta.presentationTime) ? meta.presentationTime : meta.at;
+  return { perfMs: Math.min(perf, nowMs), n: Number.isFinite(meta.presentedFrames) ? meta.presentedFrames : null };
+}
+
 // ---------- detector log ("black box") ----------
 // One compact record per check: everything the detector returned and what the tracker decided,
 // so a ride can be replayed later against the same tracker (scripts/replay-watch.mjs) and lined
@@ -528,7 +603,9 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
     const vb = box.map((v) => v / k); // detector frame → video pixels
     const crop = subjectCrop(vb, src.width || src.videoWidth, src.height || src.videoHeight);
     const sw = src.width || src.videoWidth, sh = src.height || src.videoHeight;
-    const blob = await encode(src, crop, 1600, 0.92);
+    // up to 2560 px: a near car's crop is often wider than 1600 px, and downscaling it threw
+    // away the plate's detail before the plate reader ever saw it
+    const blob = await encode(src, crop, 2560, 0.93);
     return blob && { blob, t: t * 1000, areaPx: vb[2] * vb[3], distanceM: d, subject: true,
       subjectBox: [(vb[0] - crop[0]) / crop[2], (vb[1] - crop[1]) / crop[3], vb[2] / crop[2], vb[3] / crop[3]].map((v) => +v.toFixed(4)),
       frameBox: [vb[0] / sw, vb[1] / sh, vb[2] / sw, vb[3] / sh].map((v) => +v.toFixed(4)) };
@@ -539,6 +616,11 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
     focusOn((box[0] + box[2] / 2) / k / vw, (box[1] + box[3] * 0.6) / k / vh); // a little low: the plate
   };
 
+  // the camera's own frame times (see frameStamp)
+  let frameMeta = null, lastFrameNo = null;
+  const onFrame = (now, meta) => { frameMeta = { ...meta, at: now }; if (!stopped) video.requestVideoFrameCallback(onFrame); };
+  video.requestVideoFrameCallback?.(onFrame);
+
   let lastInferMs = 0, active = false;
   async function tick() {
     if (stopped) return;
@@ -546,6 +628,11 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
     let wait = 500;
     try {
       if (!detector || !video.videoWidth || document.hidden || isPaused()) return; // paused while the camera is zoomed for a manual capture
+      const fr = frameStamp(frameMeta, performance.now());
+      // the same frame as the last check: nothing new to measure, and measuring it again at a
+      // later time would make everything in it look slower, then faster when the picture moves
+      if (fr?.n != null && fr.n === lastFrameNo) { wait = 40; return; }
+      lastFrameNo = fr?.n ?? null;
       const vw = video.videoWidth, vh = video.videoHeight;
       const following = tracker.tracks.some((tr) => follower.has(tr.id));
       // The full-resolution copy of the frame (~33 MB at 4K) is only needed for evidence and
@@ -561,7 +648,8 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
       const k = 416 / Math.max(main[2], main[3]); // detector frame scale
       const fw = vw * k, fh = vh * k;
       const preds = [];
-      const tNow = Date.now() / 1000;
+      // when the frame was taken (epoch seconds), not when this check happened to run
+      const tNow = (fr ? performance.timeOrigin + fr.perfMs : Date.now()) / 1000;
       const t0 = performance.now();
       const tiles = regions.map(([rx, ry, rw, rh], i) => {
         const c = tileCanvas[i], kt = 416 / Math.max(rw, rh);
@@ -586,7 +674,7 @@ export function startAutoWatch({ video, overlay, loadDetector, getOwnSpeedKmh, k
         lampCtx.drawImage(src, bx, by, bw, two ? bh * 0.75 : bh, 0, 0, lamp.width, lamp.height);
         const px = lampCtx.getImageData(0, 0, lamp.width, lamp.height);
         const lamps = tailLightScore(px);
-        p.rear = looksLikeRear(lamps) || (two && lamps.middle >= 0.025 && lamps.middle > 2.5 * Math.max(lamps.left, lamps.right));
+        p.rear = looksLikeRear(lamps) || (four && looksLikeRearCorner(lamps)) || (two && lamps.middle >= 0.025 && lamps.middle > 2.5 * Math.max(lamps.left, lamps.right));
         if (two) p.lit = looksLit(headlampScore(px));
       }
       frames++;
