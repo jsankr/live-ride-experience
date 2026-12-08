@@ -28,12 +28,15 @@ import { rememberPlace, savePlace, unsavePlace, forgetPlace, rideEnds, suggestPl
 import { inTimeRange, REPORT_KINDS, fromOldDetector, selectReports, selectClips, selectEvents, removeEvents } from './select.js';
 import { Dashcam, fileName, retention, overlapping, stamp, DAY_PARTS, srtToVtt } from './dashcam.js';
 import { planShareParts, logFileName, fmtMB } from './share-pack.js';
-import { telemetryData, telemetryLines, createTelemetryLayer, drawTelemetryPanel, panelSize } from './telemetry-overlay.js';
+import { telemetryData, telemetryLines, createTelemetryLayer, drawTelemetryPanel, panelSize, PANEL_W } from './telemetry-overlay.js';
+import { createSpeedLimitTracker, createSpeedWarner } from './speed-limit.js';
+import { createSpeedLimitSource } from './speed-limit-source.js';
+import { speedLimitAlert, unlockSpeedAlertAudio } from './speed-alert.js';
 import { mergeHazards, hazardsGeoJson, hazardsCsv } from './hazards.js';
 import { createNavHud } from './nav-hud.js';
 import { createHudWeather } from './hud-weather.js';
 import { localMatches, tomtomSuggest, photonSuggest, mergeSuggestions, createSuggester, looksLikeAddressCode } from './place-search.js';
-import { cleanTomTomKey, looksLikeTomTomKey, tomtomFlow } from './nav.js';
+import { cleanTomTomKey, looksLikeTomTomKey, tomtomFlow, dist as navDist, bearing as navBearing } from './nav.js';
 import { createAnalyzer, comfortClass, comfortLegend, haversine } from './analytics.js';
 import { Elm327, bleTransport, wsTransport } from './obd.js';
 import { requestMotionPermission, startMotion, startGps, keepAwake } from './sensors.js';
@@ -47,7 +50,7 @@ const G = 9.80665;
 
 // ---------------- settings ----------------
 const settings = (() => {
-  const def = { skin: DEFAULT_SKIN, camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcStamp: true, w3wKey: '', rawLog: true, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true, wideLens: true, hudGraphs: true, hudLayout: 'full', keepRideVideo: true };
+  const def = { skin: DEFAULT_SKIN, camFull: true, compact: true, discreet: true, voiceOn: true, voiceWake: false, protocol: '0', bridgeUrl: '', serverUrl: '', serverToken: '', units: 'metric', theme: '', invertYaw: '', keepSide: 'left', autoWatch: true, ytLink: '', dashcam: true, dcDays: '5', dcQuality: '2160', dcStamp: true, w3wKey: '', rawLog: true, navHud: true, navVoice: true, tomtomKey: '', hudWeather: true, wideLens: true, hudGraphs: true, hudLayout: 'full', keepRideVideo: true, speedLimit: true, speedAlert: true, speedGrace: '3' };
   try {
     const v = { ...def, ...JSON.parse(localStorage.getItem('ridelens.settings') || '{}') };
     if (!v.rawLogDefaultV2) { v.rawLog = true; v.rawLogDefaultV2 = true; }
@@ -565,6 +568,9 @@ bind('w3wKey', 'w3wKey', 'input');
 bind('navHud', 'navHud', 'change', () => { if (immersive) { navHud.stop(); navHud.start(); } });
 bind('navVoice', 'navVoice');
 bind('hudWeather', 'hudWeather', 'change', () => { if (immersive) { hudWx.stop(); hudWx.start(); } });
+bind('speedLimitSet', 'speedLimit', 'change', () => { speedLimitTick(); stampKey = ''; });
+bind('speedAlertSet', 'speedAlert');
+bind('speedGraceSet', 'speedGrace', 'change', () => { speedWarner = createSpeedWarner({ graceKmh: +settings.speedGrace || 0 }); });
 bind('tomtomKey', 'tomtomKey', 'input', () => {
   const clean = cleanTomTomKey($('tomtomKey').value);
   if (clean !== settings.tomtomKey) { settings.tomtomKey = clean; saveSettings(); }
@@ -1067,6 +1073,52 @@ const navHud = createNavHud({
   getTrip: () => trip,
   getOwnSpots: async () => mergeHazards((await db.all('rides')).filter(currentDetector)),
 });
+// ---------------- speed limit: offline OpenStreetMap tiles, no key ----------------
+// The road being ridden is matched once a second; the limit drives the dashcam panel (green
+// within, red above) and, after a few seconds over, a radio chirp and the limit spoken.
+const limitSrc = createSpeedLimitSource();
+const limitTracker = createSpeedLimitTracker({ tiles: limitSrc.tiles });
+let speedWarner = createSpeedWarner({ graceKmh: +settings.speedGrace || 0 });
+const LIMIT_NONE = { limitKmh: null, est: false, state: 'none' };
+let limitNow = LIMIT_NONE, limitPrevFix = null;
+unlockSpeedAlertAudio();
+function ridingFixAndSpeed() {
+  const sn = analyzer.snapshot();
+  const fresh = !!sn.fix && Date.now() - (sn.fix.t ?? 0) < 5000;
+  const fix = fresh ? { ...sn.fix, alt: sn.fix.alt ?? sn.alt } : navHud.fix;
+  const speedKmh = fresh && sn.speedSrc !== 'none' ? sn.speedKmh : sn.speedSrc === 'obd' ? sn.speedKmh : navHud.speedKmh ?? null;
+  return { fix, speedKmh };
+}
+function speedLimitTick() {
+  const { fix, speedKmh } = ridingFixAndSpeed();
+  if (settings.speedLimit === false || !fix) { limitNow = LIMIT_NONE; speedWarner.update(Date.now(), null, null); return; }
+  let heading = Number.isFinite(fix.heading) && fix.heading >= 0 ? fix.heading : null;
+  if (heading == null && limitPrevFix && navDist(limitPrevFix, fix) > 5) heading = navBearing(limitPrevFix, fix);
+  if (!limitPrevFix || navDist(limitPrevFix, fix) > 5) limitPrevFix = fix;
+  const r = limitTracker.update({ lat: fix.lat, lon: fix.lon, heading, speedKmh, accuracy: fix.accuracy });
+  const w = speedWarner.update(Date.now(), speedKmh, r?.limit ?? null);
+  limitNow = { limitKmh: r?.limit ?? null, est: !!r?.estimated, state: w.state };
+  if (w.warn && settings.speedAlert !== false) {
+    const v = imperial() ? Math.round((r.limit * 0.621371) / 5) * 5 : r.limit;
+    speedLimitAlert(String(v), { estimated: r.estimated });
+  }
+}
+setInterval(speedLimitTick, 1000);
+
+// phone battery on the camera HUD (Chrome/Android; Safari does not expose it)
+let battery = null;
+navigator.getBattery?.().then((b) => { battery = b; }).catch(() => {});
+function drawBattery() {
+  const el = $('hudBatt'); if (!el) return;
+  if (!battery) { el.hidden = true; return; }
+  const pct = Math.round(battery.level * 100);
+  el.hidden = false;
+  $('hudBattText').textContent = `${pct}%${battery.charging ? ' ⚡' : ''}`;
+  $('hudBattFill').style.width = `${pct}%`;
+  el.dataset.level = battery.charging ? 'charging' : pct <= 15 ? 'low' : pct <= 30 ? 'mid' : 'ok';
+  el.setAttribute('aria-label', `Phone battery ${pct}%${battery.charging ? ', charging' : ''}`);
+}
+
 // weather strip on the full-screen camera: sky picture, °C and trend, India AQI, rain, visibility
 const hudWx = createHudWeather({
   el: $('hudWx'),
@@ -1290,6 +1342,11 @@ function updateHud() {
   const navKmh = navHud.speedKmh;
   $('hudSpeed').textContent = fresh || sn.speedSrc === 'obd' ? fmtSpeed(sn.speedKmh) : navKmh != null ? fmtSpeed(navKmh) : '—';
   $('hudUnit').textContent = speedUnit();
+  const lim = limitNow, limTd = telemetryData({ speedKmh: 0, imperial: imperial(), limitKmh: lim.limitKmh });
+  $('hudSpeedBox').dataset.state = lim.limitKmh ? lim.state : 'none';
+  $('hudLimit').hidden = !lim.limitKmh;
+  if (lim.limitKmh) { $('hudLimitNum').textContent = limTd.limit; $('hudLimit').setAttribute('aria-label', `Speed limit ${limTd.limit}${lim.est ? ', estimated' : ''}`); $('hudLimit').classList.toggle('est', lim.est); }
+  drawBattery();
   const gpsFix = fresh ? sn.fix : navHud.fix; // no ride recording: the navigation GPS
   $('hudGps').textContent = gpsFix ? `GPS ±${Math.round(gpsFix.accuracy ?? 0)} m` : 'GPS —';
   $('hudGps').classList.toggle('warn', !gpsFix);
@@ -2394,11 +2451,8 @@ let dashcam = null, pendingLocks = [];
 const DC_BITRATE = { 480: 1000000, 720: 2500000, 1080: 4500000, 2160: 16000000 };
 // what the video stamp shows: the ride's GPS while recording, else the navigation GPS
 function dcTelemetry() {
-  const sn = analyzer.snapshot();
-  const fresh = !!sn.fix && Date.now() - (sn.fix.t ?? 0) < 5000;
-  const fix = fresh ? { ...sn.fix, alt: sn.fix.alt ?? sn.alt } : navHud.fix;
-  const speedKmh = fresh && sn.speedSrc !== 'none' ? sn.speedKmh : sn.speedSrc === 'obd' ? sn.speedKmh : navHud.speedKmh ?? null;
-  return telemetryData({ t: Date.now(), speedKmh, imperial: imperial(), fix, fresh: !!fix });
+  const { fix, speedKmh } = ridingFixAndSpeed();
+  return telemetryData({ t: Date.now(), speedKmh, imperial: imperial(), fix, fresh: !!fix, limitKmh: limitNow.limitKmh, limitEstimated: limitNow.est, speedState: limitNow.state });
 }
 const dcOverlay = () => telemetryLines(dcTelemetry());
 // default on: the stamp is in the picture. A new key, not dcBurn: settings are saved whole, so
@@ -2411,10 +2465,12 @@ function drawLiveStamp() {
   const cv = $('camStamp'); if (!cv) return;
   const show = camOn && dcBurnOn() && (!immersive || !!dashcam);
   cv.hidden = !show;
+  // the panel carries speed and limit, so the big speed card would only repeat it
+  $('hud')?.classList.toggle('stamp-on', show && immersive);
   if (!show) return;
   const td = dcTelemetry();
   const cssW = cv.clientWidth; if (!cssW) return;
-  const dpr = Math.min(3, window.devicePixelRatio || 1), S = (cssW * dpr) / 0.66, { w, h } = panelSize(S);
+  const dpr = Math.min(3, window.devicePixelRatio || 1), S = (cssW * dpr) / PANEL_W, { w, h } = panelSize(S);
   const key = `${w}|${JSON.stringify(td)}`;
   if (key === stampKey) return;
   stampKey = key;
