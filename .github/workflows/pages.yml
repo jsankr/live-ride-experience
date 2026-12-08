@@ -45,6 +45,16 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+      # offline speed-limit tiles from the monthly build (speedlimits.yml), if there is one yet
+      - name: Speed-limit tiles
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release download speedlimits -p speedlimits.tar.gz -D /tmp --repo "$GITHUB_REPOSITORY"; then
+            tar -xzf /tmp/speedlimits.tar.gz -C public && ls public/speedlimits | head -3
+          else
+            echo "no speed-limit tiles yet: run the Speed-limit tiles workflow"
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public

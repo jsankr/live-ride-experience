@@ -155,12 +155,13 @@ export function Shell() {
                 <span className="hud-pill" id="hudRec"><i></i><span id="hudRecText">Dashcam off</span></span>
                 <span className="hud-pill" id="hudWatch">Watching left</span>
                 <span className="hud-pill" id="hudGps">GPS —</span>
+                <span className="hud-pill hud-batt" id="hudBatt" role="img" aria-label="Phone battery" hidden><i aria-hidden="true"><i id="hudBattFill"></i></i><span id="hudBattText"></span></span>
                 <span className="hud-clock" id="hudClock">--:--:--</span>
                 <button type="button" className="hud-pill hud-layout-btn" id="hudLayoutBtn" aria-haspopup="menu" aria-expanded="false" aria-label="HUD layout: choose what shows over the camera">Full</button>
                 <div className="hud-layout-menu" id="hudLayoutMenu" role="menu" hidden></div>
               </div>
               <div className="hud-mid">
-                <div className="hud-speed"><b id="hudSpeed">—</b><small id="hudUnit">km/h</small></div>
+                <div className="hud-speed" id="hudSpeedBox" data-state="none"><b id="hudSpeed">—</b><small id="hudUnit">km/h</small><span className="hud-limit" id="hudLimit" role="img" aria-label="Speed limit" hidden><b id="hudLimitNum"></b></span></div>
                 {/* weather: sky picture, °C and trend, India AQI, rain and visibility (rain animates only here) */}
                 <div className="hud-wx" id="hudWx" role="img" hidden></div>
               </div>
@@ -187,7 +188,7 @@ export function Shell() {
               <div className="hud-nav" id="hudNav" hidden>
                 <div className="hud-turn" id="hudTurn" hidden><span className="hud-turn-icon" id="hudTurnIcon" aria-hidden="true"></span><span><b id="hudTurnDist"></b><small id="hudTurnName"></small></span></div>
                 <div className="hud-map" id="hudMapBox"><div className="hud-map-inner" id="hudMap"></div><i className="hud-me" aria-hidden="true"></i></div>
-                <div className="hud-eta" id="hudEta" hidden><b id="hudEtaTime"></b><small id="hudEtaRest"></small></div>
+                <div className="hud-eta" id="hudEta" hidden><span className="hud-eta-label">Arrive</span><b id="hudEtaTime"></b><small id="hudEtaRest"></small></div>
                 <div className="hud-traffic" id="hudTraffic" hidden></div>
               </div>
               <div className="hud-hazard" id="hudHazard" role="alert" hidden><span className="hud-hazard-icon" id="hudHazardIcon" aria-hidden="true"></span><span><b id="hudHazardText"></b><small id="hudHazardDist"></small></span></div>
@@ -346,6 +347,10 @@ export function Shell() {
           <label className="check"><input type="checkbox" id="camFullSet" defaultChecked /> <span>Open the camera full screen when it starts</span></label>
           <label className="check"><input type="checkbox" id="navHud" defaultChecked /> <span><b>Navigation on the full-screen camera</b>: a small heading-up map in the top-right corner, the next turn and how far, ETA, traffic ahead, and an alert before each pothole or speed breaker.</span></label>
           <label className="check"><input type="checkbox" id="navVoice" defaultChecked /> <span>Speak turn and hazard warnings (to a helmet headset)</span></label>
+          <label className="check"><input type="checkbox" id="speedLimitSet" defaultChecked /> <span><b>Speed limit on the dashcam panel</b>: the road's limit beside your speed, green within it and red above it, also in the recorded video. Limits come from OpenStreetMap, downloaded once per area and kept on the phone; where a road has no posted limit, a typical one for that kind of road is shown as "est.".</span></label>
+          <label className="check"><input type="checkbox" id="speedAlertSet" defaultChecked /> <span>Over the limit: a walkie-talkie chirp and the limit spoken (to a helmet headset), again every 30 s while it lasts</span></label>
+          <label>Alert after this much over the limit <select id="speedGraceSet"><option value="0">0 km/h</option><option value="3">3 km/h</option><option value="5">5 km/h</option><option value="10">10 km/h</option></select></label>
+          <p className="fine">Speed limits © OpenStreetMap contributors (ODbL). A guide only: road signs always win.</p>
           <label className="check"><input type="checkbox" id="hudWeather" defaultChecked /> <span><b>Weather on the full-screen camera</b>: sky, °C, India AQI, rain and visibility in a small strip. Refreshed every 30 min, after 3 km, or every 10 min when rain is near (Open-Meteo, no key).</span></label>
           <details className="fine" id="tomtomBox"><summary>Live traffic (optional TomTom key)</summary>
             <label>TomTom API key <input id="tomtomKey" type="password" autoComplete="off" spellCheck="false" placeholder="32 letters and digits, from my.tomtom.com" /></label>

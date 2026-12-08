@@ -1,0 +1,53 @@
+# Monthly: rebuilds the offline speed-limit tiles from OpenStreetMap (public/js/speed-limit.js),
+# stores them as the "speedlimits" release asset, and republishes the site, whose Pages build
+# unpacks them into /speedlimits/. Free data, no keys: OpenStreetMap contributors, ODbL.
+name: Speed-limit tiles
+
+on:
+  schedule:
+    - cron: '17 3 3 * *' # 03:17 UTC on the 3rd of each month
+  workflow_dispatch:
+
+permissions:
+  contents: write # the release asset
+  actions: write # start the Pages publish
+
+env:
+  # Geofabrik's daily extract, cut to the covered area (south, west, north, east)
+  EXTRACT_URL: https://download.geofabrik.de/asia/india/southern-zone-latest.osm.pbf
+  REGION: 'tamil-nadu:8.0,76.2,13.6,80.4'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update -q && sudo apt-get install -y -q osmium-tool
+      - name: Download the OpenStreetMap extract
+        run: curl -fsSL --retry 3 -A 'RideLens speed-limit builder (github.com/jsankr/live-ride-experience)' -o region.osm.pbf "$EXTRACT_URL"
+      - name: Main roads and roads with a posted limit
+        run: |
+          set -euo pipefail
+          b="${REGION#*:}"; IFS=, read -r s w n e <<< "$b"
+          osmium extract -b "$w,$s,$e,$n" region.osm.pbf -o area.osm.pbf --overwrite
+          osmium tags-filter area.osm.pbf \
+            w/highway=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link,tertiary,tertiary_link \
+            w/maxspeed w/maxspeed:motorcycle -o roads.osm.pbf --overwrite
+          osmium export roads.osm.pbf -f geojsonseq --geometry-types=linestring -o roads.geojsonseq --overwrite
+      - name: Build tiles
+        run: node scripts/speedlimits/build.mjs roads.geojsonseq out/speedlimits --region "$REGION"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tar -czf speedlimits.tar.gz -C out speedlimits
+          du -h speedlimits.tar.gz
+          gh release view speedlimits >/dev/null 2>&1 || gh release create speedlimits --title 'Speed-limit tiles' --latest=false \
+            --notes 'Offline road speed limits for RideLens, built monthly from OpenStreetMap. © OpenStreetMap contributors, ODbL.'
+          gh release upload speedlimits speedlimits.tar.gz --clobber
+          gh workflow run pages.yml --ref main
